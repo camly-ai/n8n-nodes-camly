@@ -115,7 +115,7 @@ test('the trigger refuses an unsigned call and passes a signed one', async () =>
   const body = { type: 'incident.opened', data: { incident: { camera: 'cam_1' } } }; const raw = Buffer.from(JSON.stringify(body));
   const t = Math.floor(Date.now() / 1000); const v1 = createHmac('sha256', 'whsec_test').update(`${t}.`).update(raw).digest('hex');
   let status = 0;
-  const mk = (header, camera = '') => ({ ...ctx({ camera }), getRequestObject: () => ({ rawBody: raw, body, headers: { 'camly-signature': header } }),
+  const mk = (header, camera = '') => ({ ...ctx({ options: camera ? { camera } : {} }), getRequestObject: () => ({ rawBody: raw, body, headers: { 'camly-signature': header } }),
     getResponseObject: () => ({ status: (s) => { status = s; return { send: () => {} }; } }), getWorkflowStaticData: () => ({ secret: 'whsec_test' }) });
   assert.deepEqual(await new CamlyTrigger().webhook.call(mk('t=1,v1=00')), { noWebhookResponse: true }); assert.equal(status, 401);
   const ok = await new CamlyTrigger().webhook.call(mk(`t=${t},v1=${v1}`));

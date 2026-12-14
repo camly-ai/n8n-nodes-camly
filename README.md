@@ -35,7 +35,7 @@ Starts the workflow when an incident opens, changes or closes. On activation it 
 
 - API docs: https://platform.camly.ai/docs
 - Python library: `pip install camly` · JavaScript library: `npm install camly-ai`
-- Examples: https://github.com/o-messai/camly-examples
+- Examples: https://github.com/camly-ai/camly-examples
 
 ## Licence
 

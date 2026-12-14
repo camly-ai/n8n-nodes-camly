@@ -73,12 +73,21 @@ export class CamlyTrigger implements INodeType {
 				required: true,
 			},
 			{
-				displayName: 'Only From Camera ID',
-				name: 'camera',
-				type: 'string',
-				default: '',
-				placeholder: 'cam_...',
-				description: 'Leave empty for every camera',
+				displayName: 'Options',
+				name: 'options',
+				type: 'collection',
+				placeholder: 'Add option',
+				default: {},
+				options: [
+					{
+						displayName: 'Only From Camera ID',
+						name: 'camera',
+						type: 'string',
+						default: '',
+						placeholder: 'cam_...',
+						description: 'Leave empty for every camera',
+					},
+				],
 			},
 			{
 				displayName:
@@ -135,7 +144,7 @@ export class CamlyTrigger implements INodeType {
 			return { noWebhookResponse: true };
 		}
 		const event = req.body as IDataObject;
-		const camera = this.getNodeParameter('camera', '') as string;
+		const camera = ((this.getNodeParameter('options', {}) as IDataObject).camera as string) || '';
 		const incident = ((event.data as IDataObject) || {}).incident as IDataObject | undefined;
 		if (camera && incident && incident.camera !== camera) {
 			res.status(200).send('ignored');

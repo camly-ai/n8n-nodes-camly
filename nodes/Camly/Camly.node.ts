@@ -94,6 +94,7 @@ export class Camly implements INodeType {
 			{
 				displayName: 'Ask With',
 				name: 'askWith',
+				required: true,
 				type: 'options',
 				displayOptions: { show: { resource: ['picture'] } },
 				options: [
@@ -105,6 +106,7 @@ export class Camly implements INodeType {
 			{
 				displayName: 'Type',
 				name: 'checkType',
+				required: true,
 				type: 'options',
 				displayOptions: { show: { resource: ['picture'], askWith: ['question'] } },
 				options: [
@@ -128,10 +130,11 @@ export class Camly implements INodeType {
 				displayName: 'Objects',
 				name: 'classes',
 				type: 'string',
+				required: true,
 				displayOptions: { show: { resource: ['picture'], askWith: ['question'], checkType: ['detect'] } },
-				default: '',
+				default: 'auto',
 				placeholder: 'person, forklift, pallet',
-				description: 'Comma-separated. Leave empty to find every notable object.',
+				description: 'Comma-separated, or auto to find every notable object',
 			},
 			{
 				displayName: 'Agent ID',
@@ -145,6 +148,7 @@ export class Camly implements INodeType {
 			{
 				displayName: 'Picture From',
 				name: 'imageSource',
+				required: true,
 				type: 'options',
 				displayOptions: { show: { resource: ['picture'] } },
 				options: [
@@ -156,6 +160,7 @@ export class Camly implements INodeType {
 			{
 				displayName: 'Input Binary Field',
 				name: 'binaryPropertyName',
+				required: true,
 				type: 'string',
 				displayOptions: { show: { resource: ['picture'], imageSource: ['binary'] } },
 				default: 'data',
@@ -257,6 +262,7 @@ export class Camly implements INodeType {
 			{
 				displayName: 'Put Picture in Field',
 				name: 'binaryOutput',
+				required: true,
 				type: 'string',
 				displayOptions: { show: { resource: ['incident'], operation: ['evidence'] } },
 				default: 'data',
@@ -318,7 +324,7 @@ export class Camly implements INodeType {
 						const config: IDataObject = { type };
 						if (type === 'detect') {
 							const classes = (this.getNodeParameter('classes', i, '') as string).split(',').map((c) => c.trim()).filter(Boolean);
-							config.classes = classes.length ? classes : 'auto';
+							config.classes = classes.length && !(classes.length === 1 && classes[0].toLowerCase() === 'auto') ? classes : 'auto';
 						} else {
 							config.question = this.getNodeParameter('question', i) as string;
 						}
