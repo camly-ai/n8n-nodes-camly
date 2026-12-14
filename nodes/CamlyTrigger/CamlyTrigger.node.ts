@@ -6,8 +6,9 @@ import type {
 	INodeTypeDescription,
 	IWebhookFunctions,
 	IWebhookResponseData,
+	JsonObject,
 } from 'n8n-workflow';
-import { NodeApiError } from 'n8n-workflow';
+import { NodeApiError, NodeConnectionTypes } from 'n8n-workflow';
 
 // Starts a workflow when a Camly incident opens, changes or closes. On activation it registers
 // this workflow's webhook address with Camly (POST /v1/webhook-endpoints) and keeps the signing
@@ -30,17 +31,17 @@ export function signatureIsValid(header: string, rawBody: Buffer | string, secre
 	return a.length === b.length && timingSafeEqual(a, b);
 }
 
-async function camly(ctx: IHookFunctions, method: 'GET' | 'POST' | 'DELETE', path: string, body?: IDataObject): Promise<any> {
+async function camly(ctx: IHookFunctions, method: 'GET' | 'POST' | 'DELETE', path: string, body?: IDataObject): Promise<IDataObject> {
 	const creds = await ctx.getCredentials('camlyApi');
 	try {
-		return await ctx.helpers.httpRequestWithAuthentication.call(ctx, 'camlyApi', {
+		return (await ctx.helpers.httpRequestWithAuthentication.call(ctx, 'camlyApi', {
 			method,
 			url: `${String(creds.baseUrl || 'https://api.camly.ai').replace(/\/$/, '')}${path}`,
 			json: true,
 			body,
-		});
+		})) as IDataObject;
 	} catch (error) {
-		throw new NodeApiError(ctx.getNode(), error as any);
+		throw new NodeApiError(ctx.getNode(), error as JsonObject);
 	}
 }
 
@@ -48,14 +49,14 @@ export class CamlyTrigger implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'Camly Trigger',
 		name: 'camlyTrigger',
-		icon: 'file:camly.svg',
+		icon: { light: 'file:camly.svg', dark: 'file:camly.dark.svg' },
 		group: ['trigger'],
 		version: 1,
 		subtitle: '={{$parameter["events"].join(", ")}}',
 		description: 'Starts the workflow when a Camly camera incident opens, changes or closes',
 		defaults: { name: 'Camly Trigger' },
 		inputs: [],
-		outputs: ['main'],
+		outputs: [NodeConnectionTypes.Main],
 		credentials: [{ name: 'camlyApi', required: true }],
 		webhooks: [{ name: 'default', httpMethod: 'POST', responseMode: 'onReceived', path: 'webhook' }],
 		properties: [
@@ -112,8 +113,9 @@ export class CamlyTrigger implements INodeType {
 				if (data.endpointId) {
 					try {
 						await camly(this, 'DELETE', `/v1/webhook-endpoints/${data.endpointId}`);
-					} catch {
-						// already gone
+					} catch (error) {
+						// Already removed on the Camly side: nothing left to clean up.
+						this.logger.warn(`Camly webhook endpoint ${String(data.endpointId)} not deleted: ${(error as Error).message}`);
 					}
 				}
 				delete data.endpointId;

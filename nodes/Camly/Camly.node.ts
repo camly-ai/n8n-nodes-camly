@@ -6,8 +6,9 @@ import type {
 	INodeExecutionData,
 	INodeType,
 	INodeTypeDescription,
+	JsonObject,
 } from 'n8n-workflow';
-import { NodeApiError, NodeOperationError } from 'n8n-workflow';
+import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 
 // The Camly node: one picture and one question in, a structured answer out; plus incidents,
 // cameras and the balance. Same calls as the camly / camly-ai libraries (sdk/python, sdk/js).
@@ -17,7 +18,7 @@ async function camly(
 	method: IHttpRequestMethods,
 	path: string,
 	options: { body?: IDataObject; qs?: IDataObject; headers?: IDataObject; binary?: boolean } = {},
-): Promise<any> {
+): Promise<IDataObject> {
 	const creds = await ctx.getCredentials('camlyApi');
 	const request: IHttpRequestOptions = {
 		method,
@@ -32,9 +33,9 @@ async function camly(
 		request.returnFullResponse = true;
 	}
 	try {
-		return await ctx.helpers.httpRequestWithAuthentication.call(ctx, 'camlyApi', request);
+		return (await ctx.helpers.httpRequestWithAuthentication.call(ctx, 'camlyApi', request)) as IDataObject;
 	} catch (error) {
-		throw new NodeApiError(ctx.getNode(), error as any);
+		throw new NodeApiError(ctx.getNode(), error as JsonObject);
 	}
 }
 
@@ -55,14 +56,14 @@ export class Camly implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'Camly',
 		name: 'camly',
-		icon: 'file:camly.svg',
+		icon: { light: 'file:camly.svg', dark: 'file:camly.dark.svg' },
 		group: ['transform'],
 		version: 1,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
 		description: 'Ask a camera picture a question in plain words, and read Camly incidents and cameras',
 		defaults: { name: 'Camly' },
-		inputs: ['main'],
-		outputs: ['main'],
+		inputs: [NodeConnectionTypes.Main],
+		outputs: [NodeConnectionTypes.Main],
 		usableAsTool: true,
 		credentials: [{ name: 'camlyApi', required: true }],
 		properties: [
@@ -107,9 +108,9 @@ export class Camly implements INodeType {
 				type: 'options',
 				displayOptions: { show: { resource: ['picture'], askWith: ['question'] } },
 				options: [
-					{ name: 'Yes or No (Event)', value: 'event', description: 'Is something true in the picture? Answer: flagged true or false.' },
-					{ name: 'Find Objects (Detect)', value: 'detect', description: 'Where are these objects? Answer: a labelled point per object.' },
-					{ name: 'Read Text (Read)', value: 'read', description: 'Read a plate, a meter, a container number...' },
+					{ name: 'Yes or No (Event)', value: 'event', description: 'Is something true in the picture? Answer: flagged true or false' },
+					{ name: 'Find Objects (Detect)', value: 'detect', description: 'Where are these objects? Answer: a labelled point per object' },
+					{ name: 'Read Text (Read)', value: 'read', description: 'Read a plate, a meter, a container number' },
 				],
 				default: 'event',
 			},
@@ -178,19 +179,11 @@ export class Camly implements INodeType {
 				default: {},
 				options: [
 					{
-						displayName: 'Context',
-						name: 'context',
+						displayName: 'Agent Version',
+						name: 'version',
 						type: 'string',
 						default: '',
-						description: 'What is normal here, in a sentence (question mode)',
-					},
-					{
-						displayName: 'Model',
-						name: 'model_tier',
-						type: 'options',
-						options: [{ name: 'Lite', value: 'lite' }, { name: 'Pro', value: 'pro' }],
-						default: 'lite',
-						description: 'Pro looks harder and costs more (question mode)',
+						description: 'Pin a saved agent to one version (agent mode)',
 					},
 					{
 						displayName: 'Answer Language',
@@ -200,11 +193,11 @@ export class Camly implements INodeType {
 						default: 'en',
 					},
 					{
-						displayName: 'Agent Version',
-						name: 'version',
+						displayName: 'Context',
+						name: 'context',
 						type: 'string',
 						default: '',
-						description: 'Pin a saved agent to one version (agent mode)',
+						description: 'What is normal here, in a sentence (question mode)',
 					},
 					{
 						displayName: 'Idempotency Key',
@@ -212,6 +205,14 @@ export class Camly implements INodeType {
 						type: 'string',
 						default: '',
 						description: 'Send the same key again and Camly returns the first answer without charging twice',
+					},
+					{
+						displayName: 'Model',
+						name: 'model_tier',
+						type: 'options',
+						options: [{ name: 'Lite', value: 'lite' }, { name: 'Pro', value: 'pro' }],
+						default: 'lite',
+						description: 'Pro looks harder and costs more (question mode)',
 					},
 				],
 			},
@@ -250,7 +251,7 @@ export class Camly implements INodeType {
 					{ displayName: 'Status', name: 'status', type: 'options', options: [{ name: 'Open', value: 'open' }, { name: 'Closed', value: 'closed' }], default: 'open' },
 					{ displayName: 'Camera ID', name: 'camera', type: 'string', default: '' },
 					{ displayName: 'Monitor ID', name: 'monitor', type: 'string', default: '' },
-					{ displayName: 'Limit', name: 'limit', type: 'number', typeOptions: { minValue: 1, maxValue: 100 }, default: 20 },
+					{ displayName: 'Limit', name: 'limit', type: 'number', typeOptions: { minValue: 1, maxValue: 100 }, default: 50, description: 'Max number of results to return' },
 				],
 			},
 			{
@@ -336,7 +337,10 @@ export class Camly implements INodeType {
 				} else if (resource === 'incident' && operation === 'evidence') {
 					const id = this.getNodeParameter('incidentId', i) as string;
 					const field = this.getNodeParameter('binaryOutput', i) as string;
-					const res = await camly(this, 'GET', `/v1/incidents/${encodeURIComponent(id)}/evidence`, { binary: true });
+					const res = (await camly(this, 'GET', `/v1/incidents/${encodeURIComponent(id)}/evidence`, { binary: true })) as unknown as {
+						body: ArrayBuffer;
+						headers?: IDataObject;
+					};
 					const type = String(res.headers?.['content-type'] || 'image/jpeg');
 					const binary = await this.helpers.prepareBinaryData(Buffer.from(res.body), `${id}.${type.includes('png') ? 'png' : 'jpg'}`, type);
 					out.push({ json: { incident: id }, binary: { [field]: binary }, pairedItem: { item: i } });
@@ -356,7 +360,8 @@ export class Camly implements INodeType {
 					out.push({ json: { error: (error as Error).message }, pairedItem: { item: i } });
 					continue;
 				}
-				throw error;
+				if (error instanceof NodeApiError) throw new NodeApiError(this.getNode(), error as unknown as JsonObject, { itemIndex: i });
+				throw new NodeOperationError(this.getNode(), error as Error, { itemIndex: i });
 			}
 		}
 		return [out];

@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-camly",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "n8n nodes for Camly: ask a camera picture a question in plain words, read incidents, and start a workflow when a camera incident opens.",
   "keywords": [
     "n8n-community-node-package",
@@ -23,8 +23,13 @@
     "url": "git+https://github.com/o-messai/n8n-nodes-camly.git"
   },
   "scripts": {
-    "build": "tsc && node scripts/copy-icons.mjs",
-    "test": "npm run build && node --test test/nodes.test.mjs"
+    "build": "n8n-node build",
+    "dev": "n8n-node dev",
+    "lint": "n8n-node lint",
+    "lint:fix": "n8n-node lint --fix",
+    "test": "n8n-node build && node --test test/nodes.test.mjs",
+    "prepublishOnly": "n8n-node prerelease",
+    "release": "n8n-node release"
   },
   "files": [
     "dist"
@@ -37,12 +42,16 @@
     "nodes": [
       "dist/nodes/Camly/Camly.node.js",
       "dist/nodes/CamlyTrigger/CamlyTrigger.node.js"
-    ]
+    ],
+    "strict": true
   },
   "devDependencies": {
+    "@n8n/node-cli": "^1.5.6",
     "@types/node": "^22.20.8",
+    "eslint": "^9.29.0",
     "n8n-workflow": "*",
-    "typescript": "^5.6.0"
+    "typescript": "^5.6.0",
+    "release-it": "^21.1.0"
   },
   "peerDependencies": {
     "n8n-workflow": "*"

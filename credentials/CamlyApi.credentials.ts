@@ -3,7 +3,7 @@ import type { IAuthenticateGeneric, ICredentialTestRequest, ICredentialType, INo
 export class CamlyApi implements ICredentialType {
 	name = 'camlyApi';
 	displayName = 'Camly API';
-	icon = 'file:camly.svg' as const;
+	icon = { light: 'file:camly.svg', dark: 'file:camly.dark.svg' } as const;
 	documentationUrl = 'https://platform.camly.ai/docs/keys';
 	properties: INodeProperties[] = [
 		{
