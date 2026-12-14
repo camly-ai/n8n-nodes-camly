@@ -1,0 +1,53 @@
+{
+  "name": "n8n-nodes-camly",
+  "version": "0.1.0",
+  "description": "n8n nodes for Camly: ask a camera picture a question in plain words, read incidents, and start a workflow when a camera incident opens.",
+  "keywords": [
+    "n8n-community-node-package",
+    "camly",
+    "camera",
+    "computer-vision",
+    "cctv",
+    "ip-camera",
+    "ai",
+    "vision"
+  ],
+  "license": "MIT",
+  "homepage": "https://camly.ai/api",
+  "author": {
+    "name": "Camly",
+    "email": "contact@camly.ai"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/o-messai/n8n-nodes-camly.git"
+  },
+  "scripts": {
+    "build": "tsc && node scripts/copy-icons.mjs",
+    "test": "npm run build && node --test test/nodes.test.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "credentials": [
+      "dist/credentials/CamlyApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/Camly/Camly.node.js",
+      "dist/nodes/CamlyTrigger/CamlyTrigger.node.js"
+    ]
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "n8n-workflow": "*",
+    "typescript": "^5.6.0"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

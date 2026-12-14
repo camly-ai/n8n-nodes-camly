@@ -1,0 +1,124 @@
+// Offline tests: a local HTTP server stands in for api.camly.ai; a small fake of n8n's execute
+// context drives the nodes.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { createHmac } from 'node:crypto';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { Camly } = require('../dist/nodes/Camly/Camly.node.js');
+const { CamlyTrigger, signatureIsValid } = require('../dist/nodes/CamlyTrigger/CamlyTrigger.node.js');
+
+let server; let base; const seen = [];
+before(async () => {
+  server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      seen.push({ method: req.method, url: req.url, auth: req.headers.authorization, idem: req.headers['idempotency-key'], body: body ? JSON.parse(body) : null });
+      res.setHeader('content-type', 'application/json');
+      if (req.url === '/v1/runs') return res.end(JSON.stringify({ id: 'run_1', object: 'run', result: { flagged: true, confidence: 0.9 } }));
+      if (req.url.startsWith('/v1/incidents?')) return res.end(JSON.stringify({ object: 'list', data: [{ id: 'inc_1' }, { id: 'inc_2' }], has_more: false }));
+      if (req.url === '/v1/incidents/inc_1/evidence') { res.setHeader('content-type', 'image/jpeg'); return res.end(Buffer.from([0xff, 0xd8, 0xff])); }
+      if (req.url === '/v1/webhook-endpoints' && req.method === 'POST') return res.end(JSON.stringify({ id: 'whe_1', secret: 'whsec_test', url: JSON.parse(body).url }));
+      if (req.url === '/v1/balance') return res.end(JSON.stringify({ balance_eur: '5' }));
+      res.statusCode = 404; res.end(JSON.stringify({ error: { code: 'not_found' } }));
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => server.close());
+
+async function http(opts, auth) {
+  const url = new URL(opts.url);
+  for (const [k, v] of Object.entries(opts.qs || {})) url.searchParams.set(k, v);
+  const res = await fetch(url, { method: opts.method, headers: { ...(opts.headers || {}), ...(auth ? { Authorization: 'Bearer cmly_sk_test_x' } : {}), ...(opts.body ? { 'content-type': 'application/json' } : {}) }, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  if (opts.encoding === 'arraybuffer') {
+    const body = Buffer.from(await res.arrayBuffer());
+    return opts.returnFullResponse ? { body, headers: Object.fromEntries(res.headers) } : body;
+  }
+  return res.json();
+}
+
+function ctx(params, items = [{ json: {} }], binary = null) {
+  const statics = {};
+  return {
+    getInputData: () => items,
+    getNodeParameter: (name, i, fallback) => (name in params ? params[name] : fallback),
+    getCredentials: async () => ({ apiKey: 'cmly_sk_test_x', baseUrl: base }),
+    getNode: () => ({ name: 'Camly', type: 'camly', typeVersion: 1 }),
+    continueOnFail: () => false,
+    getWorkflowStaticData: () => statics,
+    getNodeWebhookUrl: () => 'https://n8n.example/webhook/abc',
+    helpers: {
+      httpRequestWithAuthentication: (_c, opts) => http(opts, true),
+      httpRequest: (opts) => http(opts, false),
+      assertBinaryData: () => { if (!binary) throw new Error('no binary'); },
+      getBinaryDataBuffer: async () => binary,
+      prepareBinaryData: async (buf, fileName, mimeType) => ({ data: buf.toString('base64'), fileName, mimeType }),
+      returnJsonArray: (a) => a.map((json) => ({ json })),
+    },
+    statics,
+  };
+}
+
+test('a yes/no question on the input picture sends the config, the picture and the idempotency key', async () => {
+  seen.length = 0;
+  const c = ctx({ resource: 'picture', operation: 'check', askWith: 'question', checkType: 'event', question: 'Is the door open?',
+    imageSource: 'binary', binaryPropertyName: 'data', checkOptions: { idempotencyKey: 'k1', language: 'fr' } }, [{ json: {} }], Buffer.from('jpeg'));
+  const [[out]] = await new Camly().execute.call(c);
+  assert.equal(out.json.result.flagged, true);
+  assert.equal(seen[0].auth, 'Bearer cmly_sk_test_x');
+  assert.equal(seen[0].idem, 'k1');
+  assert.deepEqual(seen[0].body, { image: Buffer.from('jpeg').toString('base64'), config: { type: 'event', question: 'Is the door open?', language: 'fr' } });
+});
+
+test('detect sends the classes; a saved agent sends its id and version', async () => {
+  seen.length = 0;
+  await new Camly().execute.call(ctx({ resource: 'picture', operation: 'check', askWith: 'question', checkType: 'detect', classes: 'person, forklift',
+    imageSource: 'binary', binaryPropertyName: 'data', checkOptions: {} }, [{ json: {} }], Buffer.from('x')));
+  assert.deepEqual(seen[0].body.config, { type: 'detect', classes: ['person', 'forklift'] });
+  await new Camly().execute.call(ctx({ resource: 'picture', operation: 'check', askWith: 'agent', agentId: 'agt_1',
+    imageSource: 'binary', binaryPropertyName: 'data', checkOptions: { version: '3' } }, [{ json: {} }], Buffer.from('x')));
+  assert.equal(seen[1].body.agent, 'agt_1'); assert.equal(seen[1].body.version, '3'); assert.equal(seen[1].body.config, undefined);
+});
+
+test('incidents come out one item each, the evidence as binary', async () => {
+  const [items] = await new Camly().execute.call(ctx({ resource: 'incident', operation: 'getAll', incidentFilters: { status: 'open', limit: 5 } }));
+  assert.deepEqual(items.map((x) => x.json.id), ['inc_1', 'inc_2']);
+  assert.match(seen.at(-1).url, /status=open/);
+  const [[ev]] = await new Camly().execute.call(ctx({ resource: 'incident', operation: 'evidence', incidentId: 'inc_1', binaryOutput: 'data' }));
+  assert.equal(ev.binary.data.mimeType, 'image/jpeg'); assert.equal(ev.binary.data.fileName, 'inc_1.jpg');
+});
+
+test('the trigger registers its address and keeps the secret', async () => {
+  seen.length = 0;
+  const c = ctx({ events: ['incident.opened'] });
+  const t = new CamlyTrigger();
+  assert.equal(await t.webhookMethods.default.create.call(c), true);
+  assert.deepEqual(seen[0].body, { url: 'https://n8n.example/webhook/abc', event_types: ['incident.opened'] });
+  assert.equal(c.statics.endpointId, 'whe_1'); assert.equal(c.statics.secret, 'whsec_test');
+});
+
+test('signatures: good, tampered, stale', () => {
+  const body = '{"type":"incident.opened"}'; const t = Math.floor(Date.now() / 1000);
+  const v1 = createHmac('sha256', 's').update(`${t}.${body}`).digest('hex');
+  assert.equal(signatureIsValid(`t=${t},v1=${v1}`, body, 's'), true);
+  assert.equal(signatureIsValid(`t=${t},v1=${v1}`, body + ' ', 's'), false);
+  assert.equal(signatureIsValid(`t=${t - 400},v1=${createHmac('sha256', 's').update(`${t - 400}.${body}`).digest('hex')}`, body, 's'), false);
+  assert.equal(signatureIsValid('', body, 's'), false);
+});
+
+test('the trigger refuses an unsigned call and passes a signed one', async () => {
+  const body = { type: 'incident.opened', data: { incident: { camera: 'cam_1' } } }; const raw = Buffer.from(JSON.stringify(body));
+  const t = Math.floor(Date.now() / 1000); const v1 = createHmac('sha256', 'whsec_test').update(`${t}.`).update(raw).digest('hex');
+  let status = 0;
+  const mk = (header, camera = '') => ({ ...ctx({ camera }), getRequestObject: () => ({ rawBody: raw, body, headers: { 'camly-signature': header } }),
+    getResponseObject: () => ({ status: (s) => { status = s; return { send: () => {} }; } }), getWorkflowStaticData: () => ({ secret: 'whsec_test' }) });
+  assert.deepEqual(await new CamlyTrigger().webhook.call(mk('t=1,v1=00')), { noWebhookResponse: true }); assert.equal(status, 401);
+  const ok = await new CamlyTrigger().webhook.call(mk(`t=${t},v1=${v1}`));
+  assert.equal(ok.workflowData[0][0].json.type, 'incident.opened');
+  assert.deepEqual(await new CamlyTrigger().webhook.call(mk(`t=${t},v1=${v1}`, 'cam_2')), { noWebhookResponse: true });
+});
