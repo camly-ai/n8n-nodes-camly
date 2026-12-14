@@ -368,6 +368,7 @@ export class Camly implements INodeType {
 			{
 				displayName: 'Wait for the Result',
 				name: 'lookbackWait',
+				required: true,
 				type: 'boolean',
 				displayOptions: { show: { resource: ['lookback'] } },
 				default: true,
@@ -376,6 +377,7 @@ export class Camly implements INodeType {
 			{
 				displayName: 'Download the Pictures',
 				name: 'lookbackDownload',
+				required: true,
 				type: 'boolean',
 				displayOptions: { show: { resource: ['lookback'] } },
 				default: true,
