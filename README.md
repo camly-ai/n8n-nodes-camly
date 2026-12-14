@@ -1,6 +1,6 @@
 # n8n-nodes-camly
 
-[n8n](https://n8n.io) community nodes for [Camly](https://camly.ai/api): ask a camera picture a question in plain words and get a structured answer back, read incidents, and start a workflow when a camera incident opens.
+[n8n](https://n8n.io) community nodes for [Camly](https://camly.ai/api): ask a camera picture a question in plain words and get a structured answer back, search what a camera saw earlier, read incidents, and start a workflow when a camera incident opens.
 
 ## Install
 
@@ -19,13 +19,16 @@ Create a key at [platform.camly.ai](https://platform.camly.ai) (new accounts get
 | Resource | Operation | What it does |
 |---|---|---|
 | Picture | Check | Sends a picture (binary input or a URL) with a question. Types: **yes/no** (`flagged`, `confidence`, `description`), **find objects** (a labelled point per object), **read text** (plates, meters, container numbers). Or use an agent saved in the Camly console. |
+| Look-Back | Search, Get | Searches the pictures a Camly Bridge kept on site for a time window (6 hours at most): items to find, a yes/no question, or a saved agent. Returns the first match or the best ones, ranked; the node waits for the result and puts the pictures in binary fields (`picture_1`, `picture_2`…). Each picture checked is charged as a check; **Max Pictures** caps it. |
 | Incident | Get, Get Many, Get Evidence Picture | Incidents opened by your monitors; the evidence picture comes out as binary data. |
-| Camera | Get, Get Many | Your cameras. |
+| Camera | Get, Get Many | Your cameras. Filter the list by **Tag** (for example the id of a site) or by **Bridge ID**. |
 | Account | Get Balance | Your credit. |
 
 The node can also be used as a tool by n8n AI agents.
 
 Example: **Read Binary File** (or an HTTP Request to your camera's snapshot URL) → **Camly: Check** "Is the loading-bay door open?" → **IF** `{{$json.result.flagged}}` → **Slack / Telegram / e-mail**.
+
+Example, a delivery claim: **Form / Webhook** with the order time → **Camly: Camera, Get Many** with the site's tag → **Camly: Look-Back, Search** "a sandwich wrapped in white paper", best matches → **Send Email** with the pictures attached.
 
 ### Camly Trigger
 

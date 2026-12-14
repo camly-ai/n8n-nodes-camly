@@ -8,10 +8,10 @@ import type {
 	INodeTypeDescription,
 	JsonObject,
 } from 'n8n-workflow';
-import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
+import { NodeApiError, NodeConnectionTypes, NodeOperationError, sleep } from 'n8n-workflow';
 
-// The Camly node: one picture and one question in, a structured answer out; plus incidents,
-// cameras and the balance. Same calls as the camly / camly-ai libraries (sdk/python, sdk/js).
+// The Camly node: one picture and one question in, a structured answer out; a look-back that
+// searches what a camera saw earlier; plus incidents, cameras and the balance. Same calls as the camly / camly-ai libraries (sdk/python, sdk/js).
 
 async function camly(
 	ctx: IExecuteFunctions,
@@ -52,6 +52,31 @@ async function pictureBase64(ctx: IExecuteFunctions, i: number): Promise<string>
 	return buffer.toString('base64');
 }
 
+// A look-back is over when its status is no longer pending or running.
+const LOOKBACK_OPEN = ['pending', 'running'];
+
+function withTimeZone(ctx: IExecuteFunctions, i: number, name: string, label: string): string {
+	const value = String(ctx.getNodeParameter(name, i) ?? '').trim();
+	if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(value) || Number.isNaN(Date.parse(value))) {
+		throw new NodeOperationError(ctx.getNode(), `${label} needs a date and time with a time zone, such as 2026-11-30T19:30:00+01:00`, { itemIndex: i });
+	}
+	return value;
+}
+
+// The pictures a finished look-back kept: one per match with "best", the single match otherwise.
+async function lookbackPictures(ctx: IExecuteFunctions, look: IDataObject, prefix: string, fileName: string): Promise<INodeExecutionData['binary']> {
+	const id = encodeURIComponent(String(look.id));
+	const paths: string[] = Array.isArray(look.matches)
+		? (look.matches as IDataObject[]).filter((m) => m.picture_url).map((m) => `/v1/lookbacks/${id}/matches/${encodeURIComponent(String(m.id))}/picture`)
+		: look.picture_url ? [`/v1/lookbacks/${id}/picture`] : [];
+	const binary: NonNullable<INodeExecutionData['binary']> = {};
+	for (const [n, path] of paths.entries()) {
+		const res = (await camly(ctx, 'GET', path, { binary: true })) as unknown as { body: ArrayBuffer };
+		binary[`${prefix}_${n + 1}`] = await ctx.helpers.prepareBinaryData(Buffer.from(res.body), `${fileName || String(look.id)}-${n + 1}.jpg`, 'image/jpeg');
+	}
+	return Object.keys(binary).length ? binary : undefined;
+}
+
 export class Camly implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'Camly',
@@ -60,7 +85,7 @@ export class Camly implements INodeType {
 		group: ['transform'],
 		version: 1,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-		description: 'Ask a camera picture a question in plain words, and read Camly incidents and cameras',
+		description: 'Ask a camera picture a question in plain words, search what a camera saw earlier, and read Camly incidents and cameras',
 		defaults: { name: 'Camly' },
 		inputs: [NodeConnectionTypes.Main],
 		outputs: [NodeConnectionTypes.Main],
@@ -73,10 +98,11 @@ export class Camly implements INodeType {
 				type: 'options',
 				noDataExpression: true,
 				options: [
-					{ name: 'Picture', value: 'picture' },
-					{ name: 'Incident', value: 'incident' },
-					{ name: 'Camera', value: 'camera' },
 					{ name: 'Account', value: 'account' },
+					{ name: 'Camera', value: 'camera' },
+					{ name: 'Incident', value: 'incident' },
+					{ name: 'Look-Back', value: 'lookback' },
+					{ name: 'Picture', value: 'picture' },
 				],
 				default: 'picture',
 			},
@@ -222,6 +248,160 @@ export class Camly implements INodeType {
 				],
 			},
 
+			// ------------------------------------------------------------ look-back
+			{
+				displayName: 'Operation',
+				name: 'operation',
+				type: 'options',
+				noDataExpression: true,
+				displayOptions: { show: { resource: ['lookback'] } },
+				options: [
+					{ name: 'Search', value: 'search', action: 'Search what a camera saw earlier', description: 'Search the pictures a Camly Bridge kept for a time window and get the matching ones' },
+					{ name: 'Get', value: 'get', action: 'Get a look back', description: 'Read a look-back started earlier, with its pictures' },
+				],
+				default: 'search',
+			},
+			{
+				displayName: 'Camera ID',
+				name: 'lookbackCamera',
+				type: 'string',
+				displayOptions: { show: { resource: ['lookback'], operation: ['search'] } },
+				default: '',
+				placeholder: 'cam_...',
+				required: true,
+				description: 'A camera read by a Camly Bridge that keeps an archive, or a simulated camera with a test key',
+			},
+			{
+				displayName: 'From',
+				name: 'lookbackFrom',
+				type: 'string',
+				displayOptions: { show: { resource: ['lookback'], operation: ['search'] } },
+				default: '',
+				placeholder: '2026-11-30T19:28:00+01:00',
+				required: true,
+				description: 'Start of the window, with a time zone. An expression such as {{ $now.minus({ minutes: 10 }).toISO() }} works.',
+			},
+			{
+				displayName: 'To',
+				name: 'lookbackTo',
+				type: 'string',
+				displayOptions: { show: { resource: ['lookback'], operation: ['search'] } },
+				default: '',
+				placeholder: '2026-11-30T19:35:00+01:00',
+				required: true,
+				description: 'End of the window, with a time zone. A window covers 6 hours at most.',
+			},
+			{
+				displayName: 'Search With',
+				name: 'searchWith',
+				required: true,
+				type: 'options',
+				displayOptions: { show: { resource: ['lookback'], operation: ['search'] } },
+				options: [
+					{ name: 'Items to Find', value: 'find', description: 'Describe the objects that must be in the picture' },
+					{ name: 'A Yes or No Question', value: 'question', description: 'The picture matches when the answer is yes' },
+					{ name: 'A Saved Agent', value: 'agent', description: 'Use an agent saved in the Camly console (agt_...)' },
+				],
+				default: 'find',
+			},
+			{
+				displayName: 'Items',
+				name: 'findItems',
+				type: 'fixedCollection',
+				typeOptions: { multipleValues: true, maxAllowedFields: 5 },
+				displayOptions: { show: { resource: ['lookback'], operation: ['search'], searchWith: ['find'] } },
+				default: { item: [{ description: '', count: 1 }] },
+				placeholder: 'Add item',
+				description: '1 to 5 items. Each one needs a description, a key of your item library, or both.',
+				options: [
+					{
+						displayName: 'Item',
+						name: 'item',
+						values: [
+							{ displayName: 'Description', name: 'description', type: 'string', default: '', placeholder: 'a sandwich wrapped in white paper' },
+							{ displayName: 'Count', name: 'count', type: 'number', typeOptions: { minValue: 1 }, default: 1, description: 'The least you want to see' },
+							{ displayName: 'Library Key', name: 'key', type: 'string', default: '', placeholder: 'white_wrap', description: 'The key of an item saved in your Camly item library' },
+						],
+					},
+				],
+			},
+			{
+				displayName: 'Question',
+				name: 'lookbackQuestion',
+				type: 'string',
+				typeOptions: { rows: 2 },
+				displayOptions: { show: { resource: ['lookback'], operation: ['search'], searchWith: ['question'] } },
+				default: '',
+				placeholder: 'Is a delivery person standing at the counter?',
+				required: true,
+			},
+			{
+				displayName: 'Agent ID',
+				name: 'lookbackAgent',
+				type: 'string',
+				displayOptions: { show: { resource: ['lookback'], operation: ['search'], searchWith: ['agent'] } },
+				default: '',
+				placeholder: 'agt_...',
+				required: true,
+			},
+			{
+				displayName: 'Return',
+				name: 'lookbackResults',
+				required: true,
+				type: 'options',
+				displayOptions: { show: { resource: ['lookback'], operation: ['search'] } },
+				options: [
+					{ name: 'The First Match', value: 'first', description: 'Stop at the first picture that matches: the cheapest' },
+					{ name: 'The Best Matches', value: 'best', description: 'Check the whole window and keep the best pictures, ranked' },
+				],
+				default: 'first',
+			},
+			{
+				displayName: 'Look-Back ID',
+				name: 'lookbackId',
+				type: 'string',
+				displayOptions: { show: { resource: ['lookback'], operation: ['get'] } },
+				default: '',
+				placeholder: 'lbk_...',
+				required: true,
+			},
+			{
+				displayName: 'Wait for the Result',
+				name: 'lookbackWait',
+				type: 'boolean',
+				displayOptions: { show: { resource: ['lookback'] } },
+				default: true,
+				description: 'Whether to wait until the search is over. When off, the node returns at once and the status may still be pending or running.',
+			},
+			{
+				displayName: 'Download the Pictures',
+				name: 'lookbackDownload',
+				type: 'boolean',
+				displayOptions: { show: { resource: ['lookback'] } },
+				default: true,
+				description: 'Whether to put the matching pictures in binary fields (picture_1, picture_2...) once the search has found them',
+			},
+			{
+				displayName: 'Options',
+				name: 'lookbackOptions',
+				type: 'collection',
+				placeholder: 'Add option',
+				displayOptions: { show: { resource: ['lookback'] } },
+				default: {},
+				options: [
+					{ displayName: 'Agent Version', name: 'agent_version', type: 'number', typeOptions: { minValue: 1 }, default: 1, description: 'Pin a saved agent to one version (search with a saved agent)' },
+					{ displayName: 'Answer Language', name: 'language', type: 'options', options: [{ name: 'English', value: 'en' }, { name: 'French', value: 'fr' }], default: 'en' },
+					{ displayName: 'Binary Field Prefix', name: 'prefix', type: 'string', default: 'picture', description: 'The pictures go to prefix_1, prefix_2' },
+					{ displayName: 'Context', name: 'context', type: 'string', default: '', description: 'What is normal here, in a sentence' },
+					{ displayName: 'File Name', name: 'fileName', type: 'string', default: '', placeholder: 'order-4F2-picture', description: 'The pictures are named name-1.jpg, name-2.jpg and so on. Left empty: the ID of the look-back.' },
+					{ displayName: 'Max Pictures', name: 'max_pictures', type: 'number', typeOptions: { minValue: 1, maxValue: 360 }, default: 60, description: 'The most pictures the search may check. Each one is charged as a check.' },
+					{ displayName: 'Max Wait (Seconds)', name: 'maxWait', type: 'number', typeOptions: { minValue: 5, maxValue: 3600 }, default: 300, description: 'Stop waiting after this long and return the look-back as it is' },
+					{ displayName: 'Only Pictures With Motion', name: 'only_motion', type: 'boolean', default: false, description: 'Whether to check only the pictures kept because something moved' },
+					{ displayName: 'Scene Condition', name: 'condition', type: 'string', default: '', placeholder: 'a delivery person stands at the counter', description: 'With items to find: something else that must be true in the picture' },
+					{ displayName: 'Top', name: 'top', type: 'number', typeOptions: { minValue: 1, maxValue: 5 }, default: 3, description: 'With the best matches: how many pictures to keep' },
+				],
+			},
+
 			// ------------------------------------------------------------ incident
 			{
 				displayName: 'Operation',
@@ -290,6 +470,18 @@ export class Camly implements INodeType {
 				placeholder: 'cam_...',
 				required: true,
 			},
+			{
+				displayName: 'Filters',
+				name: 'cameraFilters',
+				type: 'collection',
+				placeholder: 'Add filter',
+				displayOptions: { show: { resource: ['camera'], operation: ['getAll'] } },
+				default: {},
+				options: [
+					{ displayName: 'Bridge ID', name: 'bridge', type: 'string', default: '', placeholder: 'br_...', description: 'Only the cameras read by this Camly Bridge' },
+					{ displayName: 'Tag', name: 'tag', type: 'string', default: '', placeholder: 'store-8841', description: 'Only the cameras with exactly this tag, for example the ID of a site' },
+				],
+			},
 
 			// ------------------------------------------------------------ account
 			{
@@ -333,6 +525,55 @@ export class Camly implements INodeType {
 					}
 					const headers = opts.idempotencyKey ? { 'Idempotency-Key': String(opts.idempotencyKey) } : undefined;
 					out.push({ json: await camly(this, 'POST', '/v1/runs', { body, headers }), pairedItem: { item: i } });
+				} else if (resource === 'lookback' && (operation === 'search' || operation === 'get')) {
+					const opts = this.getNodeParameter('lookbackOptions', i, {}) as IDataObject;
+					let look: IDataObject;
+					if (operation === 'search') {
+						const camera = this.getNodeParameter('lookbackCamera', i) as string;
+						const searchWith = this.getNodeParameter('searchWith', i) as string;
+						const results = this.getNodeParameter('lookbackResults', i) as string;
+						const body: IDataObject = { from: withTimeZone(this, i, 'lookbackFrom', 'From'), to: withTimeZone(this, i, 'lookbackTo', 'To'), results };
+						if (searchWith === 'agent') {
+							body.agent = this.getNodeParameter('lookbackAgent', i) as string;
+							if (opts.agent_version) body.agent_version = Number(opts.agent_version);
+						} else {
+							const config: IDataObject = { type: searchWith === 'find' ? 'find' : 'event' };
+							if (searchWith === 'find') {
+								const rows = ((this.getNodeParameter('findItems', i, {}) as IDataObject).item || []) as IDataObject[];
+								const wanted = rows
+									.map((r) => ({ key: String(r.key || '').trim(), description: String(r.description || '').trim(), count: Number(r.count) || 1 }))
+									.filter((r) => r.key || r.description)
+									.map((r) => ({ ...(r.key ? { item: r.key } : {}), ...(r.description ? { description: r.description } : {}), ...(r.count > 1 ? { count: r.count } : {}) }));
+								if (!wanted.length) throw new NodeOperationError(this.getNode(), 'Add at least one item to find, with a description or a library key', { itemIndex: i });
+								config.items = wanted;
+								if (opts.condition) config.question = opts.condition;
+							} else {
+								config.question = this.getNodeParameter('lookbackQuestion', i) as string;
+							}
+							for (const k of ['context', 'language']) if (opts[k]) config[k] = opts[k];
+							body.config = config;
+						}
+						if (results === 'best' && opts.top) body.top = Number(opts.top);
+						if (opts.max_pictures) body.max_pictures = Number(opts.max_pictures);
+						if (opts.only_motion !== undefined) body.only_motion = Boolean(opts.only_motion);
+						look = await camly(this, 'POST', `/v1/cameras/${encodeURIComponent(camera)}/lookback`, { body });
+					} else {
+						const id = this.getNodeParameter('lookbackId', i) as string;
+						look = await camly(this, 'GET', `/v1/lookbacks/${encodeURIComponent(id)}`);
+					}
+					if (this.getNodeParameter('lookbackWait', i, true) as boolean) {
+						const until = Date.now() + (Number(opts.maxWait) || 300) * 1000;
+						let pause = 2000;
+						while (LOOKBACK_OPEN.includes(String(look.status)) && Date.now() < until) {
+							await sleep(Math.min(pause, Math.max(until - Date.now(), 0)));
+							pause = Math.min(pause * 1.5, 10000);
+							look = await camly(this, 'GET', `/v1/lookbacks/${encodeURIComponent(String(look.id))}`);
+						}
+					}
+					const binary = look.status === 'found' && (this.getNodeParameter('lookbackDownload', i, true) as boolean)
+						? await lookbackPictures(this, look, String(opts.prefix || 'picture'), String(opts.fileName || '').trim())
+						: undefined;
+					out.push({ json: look, ...(binary ? { binary } : {}), pairedItem: { item: i } });
 				} else if (resource === 'incident' && operation === 'get') {
 					const id = this.getNodeParameter('incidentId', i) as string;
 					out.push({ json: await camly(this, 'GET', `/v1/incidents/${encodeURIComponent(id)}`), pairedItem: { item: i } });
@@ -354,7 +595,10 @@ export class Camly implements INodeType {
 					const id = this.getNodeParameter('cameraId', i) as string;
 					out.push({ json: await camly(this, 'GET', `/v1/cameras/${encodeURIComponent(id)}`), pairedItem: { item: i } });
 				} else if (resource === 'camera' && operation === 'getAll') {
-					const list = await camly(this, 'GET', '/v1/cameras');
+					const filters = this.getNodeParameter('cameraFilters', i, {}) as IDataObject;
+					const qs: IDataObject = {};
+					for (const k of ['bridge', 'tag']) if (filters[k]) qs[k] = filters[k];
+					const list = await camly(this, 'GET', '/v1/cameras', { qs });
 					for (const row of (list.data || []) as IDataObject[]) out.push({ json: row, pairedItem: { item: i } });
 				} else if (resource === 'account' && operation === 'balance') {
 					out.push({ json: await camly(this, 'GET', '/v1/balance'), pairedItem: { item: i } });

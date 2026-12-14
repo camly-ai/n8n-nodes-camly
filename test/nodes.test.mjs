@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const { Camly } = require('../dist/nodes/Camly/Camly.node.js');
 const { CamlyTrigger, signatureIsValid } = require('../dist/nodes/CamlyTrigger/CamlyTrigger.node.js');
 
-let server; let base; const seen = [];
+let server; let base; const seen = []; let reads = 0;
 before(async () => {
   server = createServer((req, res) => {
     let body = '';
@@ -22,6 +22,17 @@ before(async () => {
       if (req.url.startsWith('/v1/incidents?')) return res.end(JSON.stringify({ object: 'list', data: [{ id: 'inc_1' }, { id: 'inc_2' }], has_more: false }));
       if (req.url === '/v1/incidents/inc_1/evidence') { res.setHeader('content-type', 'image/jpeg'); return res.end(Buffer.from([0xff, 0xd8, 0xff])); }
       if (req.url === '/v1/webhook-endpoints' && req.method === 'POST') return res.end(JSON.stringify({ id: 'whe_1', secret: 'whsec_test', url: JSON.parse(body).url }));
+      if (req.url.startsWith('/v1/cameras') && req.method === 'GET') return res.end(JSON.stringify({ object: 'list', data: [{ id: 'cam_1', tag: 'store-8841' }] }));
+      if (req.url === '/v1/cameras/cam_1/lookback') { reads = 0; res.statusCode = 202; return res.end(JSON.stringify({ id: 'lbk_1', object: 'lookback', status: 'pending', results: JSON.parse(body).results })); }
+      if (req.url === '/v1/lookbacks/lbk_1') {
+        reads += 1;
+        if (reads < 2) return res.end(JSON.stringify({ id: 'lbk_1', status: 'running' }));
+        return res.end(JSON.stringify({ id: 'lbk_1', status: 'found', results: 'best', picture_url: `${base}/v1/lookbacks/lbk_1/matches/lm_1/picture`,
+          matches: [{ id: 'lm_1', score: 1, picture_url: 'x' }, { id: 'lm_2', score: 0.5, picture_url: 'x' }, { id: 'lm_3', score: 0.5, picture_url: null }] }));
+      }
+      if (req.url === '/v1/lookbacks/lbk_first') return res.end(JSON.stringify({ id: 'lbk_first', status: 'found', results: 'first', picture_url: 'x' }));
+      if (req.url === '/v1/lookbacks/lbk_none') return res.end(JSON.stringify({ id: 'lbk_none', status: 'not_found', reason: 'exhausted', picture_url: null }));
+      if (/^\/v1\/lookbacks\/lbk_(1\/matches\/lm_[12]|first)\/picture$/.test(req.url)) { res.setHeader('content-type', 'image/jpeg'); return res.end(Buffer.from([0xff, 0xd8, 0xff])); }
       if (req.url === '/v1/balance') return res.end(JSON.stringify({ balance_eur: '5' }));
       res.statusCode = 404; res.end(JSON.stringify({ error: { code: 'not_found' } }));
     });
@@ -121,4 +132,48 @@ test('the trigger refuses an unsigned call and passes a signed one', async () =>
   const ok = await new CamlyTrigger().webhook.call(mk(`t=${t},v1=${v1}`));
   assert.equal(ok.workflowData[0][0].json.type, 'incident.opened');
   assert.deepEqual(await new CamlyTrigger().webhook.call(mk(`t=${t},v1=${v1}`, 'cam_2')), { noWebhookResponse: true });
+});
+
+test('a look-back search sends the window and the items, waits, and returns the ranked pictures', async () => {
+  seen.length = 0;
+  const [[out]] = await new Camly().execute.call(ctx({ resource: 'lookback', operation: 'search', lookbackCamera: 'cam_1',
+    lookbackFrom: '2026-11-30T19:28:00+01:00', lookbackTo: '2026-11-30T19:35:00+01:00', searchWith: 'find', lookbackResults: 'best',
+    findItems: { item: [{ description: 'a sandwich wrapped in white paper', count: 2, key: '' }, { description: '', count: 1, key: 'paper_bag' }, { description: ' ', count: 1, key: '' }] },
+    lookbackOptions: { top: 3, max_pictures: 40, condition: 'a courier stands at the counter', maxWait: 30 } }));
+  assert.equal(seen[0].url, '/v1/cameras/cam_1/lookback');
+  assert.deepEqual(seen[0].body, { from: '2026-11-30T19:28:00+01:00', to: '2026-11-30T19:35:00+01:00', results: 'best', top: 3, max_pictures: 40,
+    config: { type: 'find', items: [{ description: 'a sandwich wrapped in white paper', count: 2 }, { item: 'paper_bag' }], question: 'a courier stands at the counter' } });
+  assert.equal(out.json.status, 'found');
+  assert.deepEqual(Object.keys(out.binary), ['picture_1', 'picture_2']);
+  assert.equal(out.binary.picture_2.fileName, 'lbk_1-2.jpg'); assert.equal(out.binary.picture_1.mimeType, 'image/jpeg');
+  assert.deepEqual(seen.filter((r) => r.url === '/v1/lookbacks/lbk_1').length, 2);
+});
+
+test('a look-back without waiting returns at once; a question and a saved agent send their own body', async () => {
+  seen.length = 0;
+  const base_ = { resource: 'lookback', operation: 'search', lookbackCamera: 'cam_1', lookbackFrom: '2026-11-30T18:28:00Z', lookbackTo: '2026-11-30T18:35:00Z', lookbackResults: 'first', lookbackWait: false };
+  const [[out]] = await new Camly().execute.call(ctx({ ...base_, searchWith: 'question', lookbackQuestion: 'Is a courier at the counter?', lookbackOptions: { language: 'fr', top: 3 } }));
+  assert.equal(out.json.status, 'pending'); assert.equal(out.binary, undefined); assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0].body, { from: '2026-11-30T18:28:00Z', to: '2026-11-30T18:35:00Z', results: 'first', config: { type: 'event', question: 'Is a courier at the counter?', language: 'fr' } });
+  await new Camly().execute.call(ctx({ ...base_, searchWith: 'agent', lookbackAgent: 'agt_9', lookbackOptions: { agent_version: 2, only_motion: true } }));
+  assert.deepEqual(seen[1].body, { from: '2026-11-30T18:28:00Z', to: '2026-11-30T18:35:00Z', results: 'first', agent: 'agt_9', agent_version: 2, only_motion: true });
+});
+
+test('a look-back needs a time zone and at least one item', async () => {
+  const p = { resource: 'lookback', operation: 'search', lookbackCamera: 'cam_1', lookbackFrom: '2026-11-30T19:28:00', lookbackTo: '2026-11-30T19:35:00+01:00', searchWith: 'find', lookbackResults: 'first', findItems: { item: [] }, lookbackOptions: {} };
+  await assert.rejects(new Camly().execute.call(ctx(p)), /time zone/);
+  await assert.rejects(new Camly().execute.call(ctx({ ...p, lookbackFrom: '2026-11-30T19:28:00+01:00' })), /at least one item/);
+});
+
+test('get a look-back: the single picture of a first match, none when nothing was found', async () => {
+  const [[one]] = await new Camly().execute.call(ctx({ resource: 'lookback', operation: 'get', lookbackId: 'lbk_first', lookbackOptions: { prefix: 'proof', fileName: 'order-4F2' } }));
+  assert.deepEqual(Object.keys(one.binary), ['proof_1']); assert.equal(one.binary.proof_1.fileName, 'order-4F2-1.jpg');
+  const [[none]] = await new Camly().execute.call(ctx({ resource: 'lookback', operation: 'get', lookbackId: 'lbk_none', lookbackOptions: {} }));
+  assert.equal(none.json.reason, 'exhausted'); assert.equal(none.binary, undefined);
+});
+
+test('cameras can be listed by tag and by bridge', async () => {
+  const [items] = await new Camly().execute.call(ctx({ resource: 'camera', operation: 'getAll', cameraFilters: { tag: 'store-8841', bridge: 'br_1' } }));
+  assert.equal(items[0].json.id, 'cam_1');
+  assert.match(seen.at(-1).url, /bridge=br_1/); assert.match(seen.at(-1).url, /tag=store-8841/);
 });
