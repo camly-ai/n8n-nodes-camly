@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-camly",
-  "version": "0.2.1",
+  "version": "2.2.1",
   "description": "n8n nodes for Camly: ask a camera picture a question in plain words, search what a camera saw earlier, read incidents, and start a workflow when a camera incident opens.",
   "keywords": [
     "n8n-community-node-package",
