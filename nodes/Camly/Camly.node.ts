@@ -527,6 +527,7 @@ export class Camly implements INodeType {
 			{
 				displayName: 'Talk About',
 				name: 'chatAbout',
+				required: true,
 				type: 'options',
 				displayOptions: { show: { resource: ['chat'] } },
 				options: [
@@ -539,6 +540,7 @@ export class Camly implements INodeType {
 			{
 				displayName: 'Picture From',
 				name: 'chatImageSource',
+				required: true,
 				type: 'options',
 				displayOptions: { show: { resource: ['chat'], chatAbout: ['picture', 'both'] } },
 				options: [
