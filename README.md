@@ -22,6 +22,9 @@ Create a key at [platform.camly.ai](https://platform.camly.ai) (new accounts get
 | Look-Back | Search, Get | Searches the pictures a Camly Bridge kept on site for a time window (6 hours at most): items to find, a yes/no question, or a saved agent. Returns the first match or the best ones, ranked; the node waits for the result and puts the pictures in binary fields (`picture_1`, `picture_2`…). Each picture checked is charged as a check; **Max Pictures** caps it. |
 | Incident | Get, Get Many, Get Evidence Picture | Incidents opened by your monitors; the evidence picture comes out as binary data. |
 | Camera | Get, Get Many | Your cameras. Filter the list by **Tag** (for example the id of a site) or by **Bridge ID**. |
+| Chat | Send Message | Ask about a picture, about your incidents of the last hours (up to a week), or both, and get an answer in plain words. Camly stores nothing: pass the earlier messages yourself to continue a conversation. |
+| Monitor | Create, Get, Get Many, Update, Pause, Resume, Delete | A monitor makes a saved agent watch a camera and opens incidents. Set how often it checks and how many checks confirm or close an incident. |
+| Past Check | Get, Get Many | The checks made earlier, newest first, by monitor, camera, agent or time. |
 | Account | Get Balance | Your credit. |
 
 The node can also be used as a tool by n8n AI agents.

@@ -1,0 +1,303 @@
+{
+  "name": "Send camera incident alerts with the evidence picture by email using Camly",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "### How it works\nThis workflow is for anyone who watches a place with a camera and wants to be told, with proof, when something happens: a blocked fire exit, a door left open, a parcel on the doormat. In Camly, a monitor asks a question about the camera's pictures in plain words and opens an incident when the answer is confirmed.\n\nWhen an incident opens, the workflow downloads its evidence picture and sends an e-mail with the picture attached. When it closes, it sends a short all-clear with how long it lasted. Camly can deliver the same event more than once, so repeats are dropped. If the picture cannot be fetched, the alert is still sent without it.\n\n### Setup\n1. Install the verified community node **n8n-nodes-camly** (tested with version 0.1.1): see docs.n8n.io/integrations/community-nodes/installation/.\n2. Create an API key at platform.camly.ai and add it as a **Camly API** credential on both Camly nodes. A test key is free.\n3. In Camly, create a camera and a monitor. With a test key, a simulated camera sends test incidents.\n4. Add an SMTP credential to both Send Email nodes.\n5. In **Settings**, set `send_to`, `from_email` and `time_zone`.\n6. Activate the workflow. The trigger then registers its address with Camly; your n8n must be reachable from the internet.\n\n### Customization\nSwap Send Email for Slack, Telegram or a ticket. To watch one camera only, set it in the trigger's options. Tested on n8n 3.5.8.",
+        "height": 900,
+        "width": 560
+      },
+      "id": "3b9b1b4a-a944-5b5c-8934-1f763cd19743",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -680,
+        -420
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Receive the event once\nThe trigger checks Camly's signature on every call. Settings holds the addresses. Repeated deliveries of one event are dropped.",
+        "height": 340,
+        "width": 700,
+        "color": 7
+      },
+      "id": "508875ca-5bbf-5f30-ab83-14ee245126c1",
+      "name": "Note: receive",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Incident opened: alert with the picture\nDownloads the evidence picture and attaches it. If the download fails, the alert still goes out.",
+        "height": 320,
+        "width": 500,
+        "color": 7
+      },
+      "id": "7b9384c4-4ae0-5196-bd8c-bf6cd36f84ec",
+      "name": "Note: opened",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        880,
+        -360
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Incident closed: all-clear\nSays how long the incident lasted and why it closed.",
+        "height": 320,
+        "width": 500,
+        "color": 7
+      },
+      "id": "f6f15b63-6aed-5977-8dc3-a69e638a0663",
+      "name": "Note: closed",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        880,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "events": [
+          "incident.opened",
+          "incident.closed"
+        ],
+        "options": {}
+      },
+      "id": "88d0ee5c-c37c-57c2-882f-fbb24b93969b",
+      "name": "Camly Trigger",
+      "type": "n8n-nodes-camly.camlyTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "e0e69082-5338-5b9f-8582-4d51b39d7ce7"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c5a1b061-7d3b-50b5-9973-38fd0fb39e71",
+              "name": "send_to",
+              "value": "alerts@example.com",
+              "type": "string"
+            },
+            {
+              "id": "3bed4908-a392-5757-a87e-195db84f8c10",
+              "name": "from_email",
+              "value": "camly-alerts@example.com",
+              "type": "string"
+            },
+            {
+              "id": "ddf71a36-35c2-5a9d-b0ea-339777d5e080",
+              "name": "time_zone",
+              "value": "Europe/Paris",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {},
+        "includeOtherFields": true
+      },
+      "id": "c2ed06e4-38a5-5ad4-97cf-df675471d4c8",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "logic": "removeItemsWithAlreadySeenKeyValues",
+        "dedupeValue": "={{ $json.id }}",
+        "options": {}
+      },
+      "id": "165e5a6a-9249-52a7-9ffe-79254cca4528",
+      "name": "Skip repeated events",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1efc875f-b276-5d1e-9994-eef8ec06724a",
+              "leftValue": "={{ $json.type }}",
+              "rightValue": "incident.opened",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5a0405d9-75d3-5b84-92b4-4064a940313a",
+      "name": "Opened or closed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "incident",
+        "operation": "evidence",
+        "incidentId": "={{ $json.data.incident.id }}",
+        "binaryOutput": "data"
+      },
+      "id": "801c875a-b07f-506a-b1b9-d092b68c39fc",
+      "name": "Get the evidence picture",
+      "type": "n8n-nodes-camly.camly",
+      "typeVersion": 1,
+      "position": [
+        920,
+        -240
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $('Skip repeated events').item.json.from_email }}",
+        "toEmail": "={{ $('Skip repeated events').item.json.send_to }}",
+        "subject": "=Camera alert: {{ $('Skip repeated events').item.json.data.incident.description || 'incident opened' }}",
+        "emailFormat": "text",
+        "text": "={{ [\n'A Camly monitor opened an incident.',\n'',\n'What it saw: ' + ($('Skip repeated events').item.json.data.incident.description || 'no description'),\n'Started: ' + DateTime.fromISO($('Skip repeated events').item.json.data.incident.started, { setZone: true }).setZone($('Skip repeated events').item.json.time_zone).toFormat('dd/MM/yyyy HH:mm:ss'),\n'Confidence: ' + ($('Skip repeated events').item.json.data.incident.peak_confidence == null ? 'not given' : Math.round($('Skip repeated events').item.json.data.incident.peak_confidence * 100) + ' %'),\n'Camera: ' + $('Skip repeated events').item.json.data.incident.camera,\n'Incident: ' + $('Skip repeated events').item.json.data.incident.id,\n'',\n($binary && Object.keys($binary).length ? 'The evidence picture is attached.' : 'The evidence picture could not be fetched: open the incident in the Camly console.'),\n].join('\\n') }}",
+        "options": {
+          "appendAttribution": false,
+          "attachments": "={{ Object.keys($binary ?? {}).join(',') }}"
+        }
+      },
+      "id": "d69e4457-e56d-569f-bf65-8e0ac65de711",
+      "name": "Send the alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1160,
+        -240
+      ],
+      "webhookId": "28728729-8967-536f-8432-f9f47738d463"
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $('Skip repeated events').item.json.from_email }}",
+        "toEmail": "={{ $('Skip repeated events').item.json.send_to }}",
+        "subject": "=Camera alert over: {{ $('Skip repeated events').item.json.data.incident.description || 'incident closed' }}",
+        "emailFormat": "text",
+        "text": "={{ [\n'The incident is over.',\n'',\n'What it was: ' + ($('Skip repeated events').item.json.data.incident.description || 'no description'),\n'Started: ' + DateTime.fromISO($('Skip repeated events').item.json.data.incident.started, { setZone: true }).setZone($('Skip repeated events').item.json.time_zone).toFormat('dd/MM/yyyy HH:mm:ss'),\n'Closed: ' + DateTime.fromISO($('Skip repeated events').item.json.data.incident.closed, { setZone: true }).setZone($('Skip repeated events').item.json.time_zone).toFormat('dd/MM/yyyy HH:mm:ss'),\n'Lasted: ' + Math.max(1, Math.round(DateTime.fromISO($('Skip repeated events').item.json.data.incident.closed).diff(DateTime.fromISO($('Skip repeated events').item.json.data.incident.started), 'minutes').minutes)) + ' minute(s)',\n'Why it closed: ' + ($('Skip repeated events').item.json.data.incident.close_reason || 'not given'),\n'Incident: ' + $('Skip repeated events').item.json.data.incident.id,\n].join('\\n') }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "294aa157-460b-5f8a-9bc0-14526fd5879a",
+      "name": "Send the all-clear",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        920,
+        180
+      ],
+      "webhookId": "77f70182-4fef-5f35-bc9c-37aec532dd8a"
+    }
+  ],
+  "connections": {
+    "Camly Trigger": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Skip repeated events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip repeated events": {
+      "main": [
+        [
+          {
+            "node": "Opened or closed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Opened or closed?": {
+      "main": [
+        [
+          {
+            "node": "Get the evidence picture",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send the all-clear",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get the evidence picture": {
+      "main": [
+        [
+          {
+            "node": "Send the alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false
+}

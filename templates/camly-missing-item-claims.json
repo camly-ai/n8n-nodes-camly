@@ -1,0 +1,724 @@
+{
+  "name": "Answer delivery missing-item claims with counter-camera pictures using Camly",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "### How it works\nThis workflow helps restaurants, and the companies that serve them, answer a delivery platform's \"item missing\" claim. A person fills in a form: restaurant, order number, date, time the courier left, number of wrapped items. The workflow finds the counter camera of that restaurant by its tag in Camly, searches the pictures kept around that time, and keeps the three that best show the items. It then sends one e-mail with a dispute text ready to paste and the pictures attached. If no picture shows the items, or no camera has the tag, a different e-mail says so.\n\nA person still files the dispute on the platform, and should look at the picture first: it shows what was on the counter, not which order it was.\n\n### Setup\n1. Create a Camly API key at platform.camly.ai and add it as a **Bearer Auth** credential on the four HTTP Request nodes.\n2. Each counter camera must be read by a Camly Bridge with its archive on. Give each one a tag equal to its name in the form: `PATCH /v1/cameras/{id}` with `{\"tag\": \"Restaurant A\"}`.\n3. Add an SMTP credential to the three Send Email nodes.\n4. In **Settings**, set `send_to`, `from_email` and `time_zone`. In **Claim form**, list your restaurants.\n5. Try it with a test key and a simulated camera first: both are free and answer at once.\n\n### Customization\nChange `item_description` to what your orders look like. Replace the form with a Webhook if your order system already knows the claims. Tested on n8n 3.5.8.",
+        "height": 900,
+        "width": 560
+      },
+      "id": "cedfc32b-7dcb-5cbf-897a-06df7ff2743f",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -680,
+        -420
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Receive the claim\nThe form collects the claim. Settings holds every value you change, next to the answers of the form.",
+        "height": 340,
+        "width": 480,
+        "color": 7
+      },
+      "id": "e0ec058e-9f94-517e-907a-a227994db5e8",
+      "name": "Note: claim",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Find the camera\nLooks up the camera whose tag is the restaurant's name. No camera: an e-mail says so.",
+        "height": 600,
+        "width": 480,
+        "color": 7
+      },
+      "id": "de4349b7-309e-510b-8bdf-fd546aab2189",
+      "name": "Note: camera",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        440,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Search the past pictures\nStarts a ranked search around the moment the courier left, then reads it every 20 seconds until it ends. At most 40 pictures are checked.",
+        "height": 600,
+        "width": 1140,
+        "color": 7
+      },
+      "id": "72489ae3-95f4-5977-9b7c-db1aef2bc8f5",
+      "name": "Note: search",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        920,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Build and send the dispute pack\nDownloads the three best pictures, names them after the order, and sends them with a text ready to paste.",
+        "height": 400,
+        "width": 1140,
+        "color": 7
+      },
+      "id": "e81be914-8a76-5414-95e1-c8fa05f90ec0",
+      "name": "Note: pack",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2060,
+        -360
+      ]
+    },
+    {
+      "parameters": {
+        "formTitle": "Missing-item claim",
+        "formDescription": "Fill this in when a delivery platform takes money back for an item reported missing. You get an e-mail with the counter pictures and a text for the dispute form.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Restaurant",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Restaurant A"
+                  },
+                  {
+                    "option": "Restaurant B"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Order number",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Date of the order",
+              "fieldType": "date",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Time the courier left (HH:MM)",
+              "placeholder": "19:34",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Wrapped items in the order",
+              "fieldType": "number",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Amount taken back",
+              "fieldType": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6bd5253a-e2ec-535d-b5ea-58db1512a0d4",
+      "name": "Claim form",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "camly-missing-item-claim"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "04fa1237-660e-5d7e-9331-a6159f023a3e",
+              "name": "send_to",
+              "value": "disputes@example.com",
+              "type": "string"
+            },
+            {
+              "id": "2899337d-9648-5169-bf55-c6fddc5ccb70",
+              "name": "from_email",
+              "value": "camly-disputes@example.com",
+              "type": "string"
+            },
+            {
+              "id": "b84dd6ea-9c4b-5f7c-a7e2-b87a9a6de0ed",
+              "name": "time_zone",
+              "value": "Europe/Paris",
+              "type": "string"
+            },
+            {
+              "id": "210e2a2a-3d45-5301-b1de-3869add9c278",
+              "name": "item_description",
+              "value": "a sandwich wrapped in white paper",
+              "type": "string"
+            },
+            {
+              "id": "fd21e728-884b-5462-9441-e206f47db0ed",
+              "name": "minutes_before",
+              "value": "6",
+              "type": "number"
+            },
+            {
+              "id": "5f9ebed0-bd12-5410-8996-ca1a085f8a81",
+              "name": "minutes_after",
+              "value": "1",
+              "type": "number"
+            },
+            {
+              "id": "e1e66617-8ca8-58f0-be10-508790344651",
+              "name": "dispute_days",
+              "value": "30",
+              "type": "number"
+            },
+            {
+              "id": "4f58f1a4-e620-5b10-9081-f39d7b2899b3",
+              "name": "restaurant",
+              "value": "={{ $json['Restaurant'] }}",
+              "type": "string"
+            },
+            {
+              "id": "1b9d733d-f134-5cb0-b10f-50c08611ddf2",
+              "name": "order",
+              "value": "={{ $json['Order number'] }}",
+              "type": "string"
+            },
+            {
+              "id": "41249707-9535-532c-b66d-0ec808efe8de",
+              "name": "date",
+              "value": "={{ $json['Date of the order'] }}",
+              "type": "string"
+            },
+            {
+              "id": "58e07c6b-ec28-579c-a3f4-48ecdfacbf55",
+              "name": "time",
+              "value": "={{ $json['Time the courier left (HH:MM)'].trim().replace(/[hH.]/, ':') }}",
+              "type": "string"
+            },
+            {
+              "id": "7f969e07-2554-5860-99b5-4180884fcfd6",
+              "name": "items",
+              "value": "={{ Number($json['Wrapped items in the order']) }}",
+              "type": "number"
+            },
+            {
+              "id": "a6047e77-da15-54ab-82ff-2f572d0fc02d",
+              "name": "amount",
+              "value": "={{ $json['Amount taken back'] }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5a98efdf-69db-5b51-b9d8-2d2cbd5ed105",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.camly.ai/v1/cameras",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "tag",
+              "value": "={{ $json.restaurant }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "93325d51-9355-506c-9577-5c11a9f005ff",
+      "name": "Find the camera",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9c70e5be-2e09-5da2-84db-1e1346e7744b",
+              "leftValue": "={{ $json.data.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "279d4803-a7b3-54f5-b4eb-6a5e18a64b0f",
+      "name": "Camera found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.camly.ai/v1/cameras/{{ $json.data[0].id }}/lookback",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ from: DateTime.fromISO($('Settings').first().json.date + 'T' + $('Settings').first().json.time, { zone: $('Settings').first().json.time_zone }).minus({ minutes: $('Settings').first().json.minutes_before }).toISO(), to: DateTime.fromISO($('Settings').first().json.date + 'T' + $('Settings').first().json.time, { zone: $('Settings').first().json.time_zone }).plus({ minutes: $('Settings').first().json.minutes_after }).toISO(), results: 'best', top: 3, max_pictures: 40, config: { type: 'find', items: [{ description: $('Settings').first().json.item_description, count: $('Settings').first().json.items }] } }) }}",
+        "options": {}
+      },
+      "id": "043423d4-3808-5dc2-b82b-6d83a13f3e29",
+      "name": "Start the search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 20,
+        "unit": "seconds"
+      },
+      "id": "618e67e9-4f9d-5edd-beff-637bb28b3838",
+      "name": "Wait 20 seconds",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1180,
+        0
+      ],
+      "webhookId": "802aef71-4c30-5c21-aab5-d72b7bf09eab"
+    },
+    {
+      "parameters": {
+        "url": "=https://api.camly.ai/v1/lookbacks/{{ $('Start the search').first().json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "options": {}
+      },
+      "id": "9647a30d-1447-5562-9e2a-f843933c6204",
+      "name": "Read the search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1400,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b3b9566b-ffd9-52fb-9f7a-72862ca3dc48",
+              "leftValue": "={{ ['pending', 'running'].includes($json.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ae327109-369f-5e86-aff2-ec046904268a",
+      "name": "Still searching?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1620,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "91e3686d-fc86-5184-8208-dec094a78e20",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "found",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1b0feb94-5bb9-5bfb-b55c-e15fb00731a0",
+      "name": "Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1840,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "matches",
+        "options": {}
+      },
+      "id": "dd9e4508-565c-59fe-ae7c-cf2ca956c4d3",
+      "name": "One item per match",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        2100,
+        -220
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.picture_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "0b796322-ac0d-5540-8147-f0aad83fa24e",
+      "name": "Get each picture",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2320,
+        -220
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Give each downloaded picture a file name a person can read.\nconst order = $('Settings').first().json.order;\nreturn $input.all().map((item, i) => {\n  item.binary.data.fileName = `order-${order}-picture-${i + 1}.jpg`;\n  item.binary.data.fileExtension = 'jpg';\n  item.binary.data.mimeType = 'image/jpeg';\n  return item;\n});"
+      },
+      "id": "d85eeb50-150a-559a-be1a-3c2fd6684446",
+      "name": "Name the pictures",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2540,
+        -220
+      ]
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "matches",
+        "options": {
+          "includeBinaries": true
+        }
+      },
+      "id": "d05004a1-bfdd-5639-8eac-99cf49f8a286",
+      "name": "All pictures together",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        2760,
+        -220
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $('Settings').first().json.from_email }}",
+        "toEmail": "={{ $('Settings').first().json.send_to }}",
+        "subject": "=Dispute pack: order {{ $('Settings').first().json.order }}, {{ $('Settings').first().json.restaurant }}",
+        "emailFormat": "text",
+        "text": "={{ [\n'DISPUTE PACK, order ' + $('Settings').first().json.order + ' (' + $('Settings').first().json.restaurant + ')',\n'',\n'To do: open the order in the delivery platform, choose Dispute, paste the description below, attach picture 1.',\n'Dispute before: ' + DateTime.fromISO($('Settings').first().json.date + 'T' + $('Settings').first().json.time, { zone: $('Settings').first().json.time_zone }).plus({ days: $('Settings').first().json.dispute_days }).toFormat('dd/MM/yyyy') + ' (check the deadline of your platform).',\n'Amount taken back: ' + ($('Settings').first().json.amount || 'not given'),\n'',\n'--- Description to paste ---',\n'Order ' + $('Settings').first().json.order + ' of ' + DateTime.fromISO($('Settings').first().json.date + 'T' + $('Settings').first().json.time, { zone: $('Settings').first().json.time_zone }).toFormat('dd/MM/yyyy') + ' was reported with a missing item. '\n  + 'The attached picture comes from the camera above our counter. It was taken at ' + DateTime.fromISO($json.matches[0].captured, { setZone: true }).setZone($('Settings').first().json.time_zone).toFormat('HH:mm:ss')\n  + ', before the courier left at ' + DateTime.fromISO($('Settings').first().json.date + 'T' + $('Settings').first().json.time, { zone: $('Settings').first().json.time_zone }).toFormat('HH:mm') + '. '\n  + 'It shows ' + $json.matches[0].result.items[0].seen + ' wrapped items on the counter, the number this order had. '\n  + 'We ask for this adjustment to be reviewed.',\n'--- End ---',\n'',\n'Pictures attached, best first:',\n...$json.matches.map((m, i) => (i + 1) + '. taken at ' + DateTime.fromISO(m.captured, { setZone: true }).setZone($('Settings').first().json.time_zone).toFormat('HH:mm:ss') + ', ' + m.result.items[0].seen + ' of ' + m.result.items[0].wanted + ' seen, score ' + m.score),\n'',\n'Look at picture 1 before you send it. It shows what was on the counter, not which order it was.',\n].join('\\n') }}",
+        "options": {
+          "appendAttribution": false,
+          "attachments": "={{ Object.keys($binary ?? {}).join(',') }}"
+        }
+      },
+      "id": "a28c6504-697f-5045-8762-714d1db24c1f",
+      "name": "Send the dispute pack",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2980,
+        -220
+      ],
+      "webhookId": "545d313d-ecb5-5622-9e5f-0322c03a2f08"
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $('Settings').first().json.from_email }}",
+        "toEmail": "={{ $('Settings').first().json.send_to }}",
+        "subject": "=No picture found: order {{ $('Settings').first().json.order }}, {{ $('Settings').first().json.restaurant }}",
+        "emailFormat": "text",
+        "text": "={{ [\n'The search for order ' + $('Settings').first().json.order + ' (' + $('Settings').first().json.restaurant + ') ended with: ' + $json.status + ($json.reason ? ' (' + $json.reason + ')' : '') + '.',\n'Pictures checked: ' + ($json.pictures_checked ?? 0) + '.',\n'',\n'This does not mean the order was incomplete. No picture of the window showed the items clearly enough.',\n'Look at the recorder around ' + DateTime.fromISO($('Settings').first().json.date + 'T' + $('Settings').first().json.time, { zone: $('Settings').first().json.time_zone }).toFormat('HH:mm') + ' on ' + DateTime.fromISO($('Settings').first().json.date + 'T' + $('Settings').first().json.time, { zone: $('Settings').first().json.time_zone }).toFormat('dd/MM/yyyy') + '.',\n].join('\\n') }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "e2b11a1f-1656-5e1c-a354-d6cb7ea8ffc3",
+      "name": "Send the no-picture note",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2100,
+        240
+      ],
+      "webhookId": "910570d7-f3b3-5e2c-a607-3eea10bf7f42"
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $('Settings').first().json.from_email }}",
+        "toEmail": "={{ $('Settings').first().json.send_to }}",
+        "subject": "=No camera found: order {{ $('Settings').first().json.order }}, {{ $('Settings').first().json.restaurant }}",
+        "emailFormat": "text",
+        "text": "={{ 'No camera of your Camly account has the tag \"' + $('Settings').first().json.restaurant + '\". Give the counter camera of this restaurant that tag (PATCH /v1/cameras/{id} with a tag), then send the claim again.' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "7f53cd0a-904e-53cf-b322-53eee0cae484",
+      "name": "Send the no-camera note",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        700,
+        260
+      ],
+      "webhookId": "afbd0719-7a21-5d93-8f27-d2876cd0e9dc"
+    }
+  ],
+  "connections": {
+    "Claim form": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Find the camera",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find the camera": {
+      "main": [
+        [
+          {
+            "node": "Camera found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Camera found?": {
+      "main": [
+        [
+          {
+            "node": "Start the search",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send the no-camera note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start the search": {
+      "main": [
+        [
+          {
+            "node": "Wait 20 seconds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 20 seconds": {
+      "main": [
+        [
+          {
+            "node": "Read the search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read the search": {
+      "main": [
+        [
+          {
+            "node": "Still searching?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Still searching?": {
+      "main": [
+        [
+          {
+            "node": "Wait 20 seconds",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Found?": {
+      "main": [
+        [
+          {
+            "node": "One item per match",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send the no-picture note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per match": {
+      "main": [
+        [
+          {
+            "node": "Get each picture",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get each picture": {
+      "main": [
+        [
+          {
+            "node": "Name the pictures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Name the pictures": {
+      "main": [
+        [
+          {
+            "node": "All pictures together",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All pictures together": {
+      "main": [
+        [
+          {
+            "node": "Send the dispute pack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false
+}

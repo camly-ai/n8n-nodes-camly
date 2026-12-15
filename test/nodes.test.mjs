@@ -33,6 +33,16 @@ before(async () => {
       if (req.url === '/v1/lookbacks/lbk_first') return res.end(JSON.stringify({ id: 'lbk_first', status: 'found', results: 'first', picture_url: 'x' }));
       if (req.url === '/v1/lookbacks/lbk_none') return res.end(JSON.stringify({ id: 'lbk_none', status: 'not_found', reason: 'exhausted', picture_url: null }));
       if (/^\/v1\/lookbacks\/lbk_(1\/matches\/lm_[12]|first)\/picture$/.test(req.url)) { res.setHeader('content-type', 'image/jpeg'); return res.end(Buffer.from([0xff, 0xd8, 0xff])); }
+      if (req.url === '/v1/chat') return res.end(JSON.stringify({ id: 'run_c', object: 'chat', text: 'Two incidents today.', usage: { checks: 4 } }));
+      if (req.url.startsWith('/v1/monitors') && req.method === 'GET' && !req.url.includes('mon_1')) return res.end(JSON.stringify({ object: 'list', data: [{ id: 'mon_1' }, { id: 'mon_2' }] }));
+      if (req.url === '/v1/monitors' && req.method === 'POST') { res.statusCode = 201; return res.end(JSON.stringify({ id: 'mon_9', object: 'monitor', ...JSON.parse(body) })); }
+      if (req.url === '/v1/monitors/mon_1' && req.method === 'GET') return res.end(JSON.stringify({ id: 'mon_1', status: 'active',
+        schedule: { min_interval_seconds: 60, max_interval_seconds: 900, hours: null, motion: true }, incident_rules: { confirm_checks: 2, clear_checks: 2, max_open_minutes: 1440, update_every_minutes: null } }));
+      if (req.url === '/v1/monitors/mon_1' && req.method === 'PATCH') return res.end(JSON.stringify({ id: 'mon_1', ...JSON.parse(body) }));
+      if (req.url === '/v1/monitors/mon_1' && req.method === 'DELETE') return res.end(JSON.stringify({ id: 'mon_1', object: 'monitor', deleted: true }));
+      if (/^\/v1\/monitors\/mon_1\/(pause|resume)$/.test(req.url)) return res.end(JSON.stringify({ id: 'mon_1', status: req.url.endsWith('pause') ? 'paused' : 'active' }));
+      if (req.url.startsWith('/v1/runs?')) return res.end(JSON.stringify({ object: 'list', data: [{ id: 'run_1' }, { id: 'run_2' }], has_more: false }));
+      if (req.url === '/v1/runs/run_1') return res.end(JSON.stringify({ id: 'run_1', object: 'run', result: { flagged: false } }));
       if (req.url === '/v1/balance') return res.end(JSON.stringify({ balance_eur: '5' }));
       res.statusCode = 404; res.end(JSON.stringify({ error: { code: 'not_found' } }));
     });
@@ -176,4 +186,57 @@ test('cameras can be listed by tag and by bridge', async () => {
   const [items] = await new Camly().execute.call(ctx({ resource: 'camera', operation: 'getAll', cameraFilters: { tag: 'store-8841', bridge: 'br_1' } }));
   assert.equal(items[0].json.id, 'cam_1');
   assert.match(seen.at(-1).url, /bridge=br_1/); assert.match(seen.at(-1).url, /tag=store-8841/);
+});
+
+test('chat about the incidents sends the history, the new message and the scope, without streaming', async () => {
+  seen.length = 0;
+  const [[out]] = await new Camly().execute.call(ctx({ resource: 'chat', operation: 'message', chatMessage: 'And yesterday?', chatAbout: 'incidents',
+    chatIncidents: { camera: 'cam_1', hours: 48 }, chatOptions: { language: 'fr', history: '[{"role":"user","content":"What happened today?"},{"role":"assistant","content":"Two incidents."}]' } }));
+  assert.equal(out.json.text, 'Two incidents today.');
+  assert.deepEqual(seen[0].body, { messages: [{ role: 'user', content: 'What happened today?' }, { role: 'assistant', content: 'Two incidents.' }, { role: 'user', content: 'And yesterday?' }],
+    stream: false, incidents: { camera: 'cam_1', hours: 48 }, language: 'fr' });
+});
+
+test('chat about a picture sends the picture and no incident scope; a broken history is refused', async () => {
+  seen.length = 0;
+  await new Camly().execute.call(ctx({ resource: 'chat', operation: 'message', chatMessage: 'What is on the counter?', chatAbout: 'picture',
+    chatImageSource: 'binary', chatBinaryProperty: 'data', chatOptions: {} }, [{ json: {} }], Buffer.from('jpeg')));
+  assert.deepEqual(seen[0].body, { messages: [{ role: 'user', content: 'What is on the counter?' }], stream: false, image: Buffer.from('jpeg').toString('base64') });
+  await assert.rejects(new Camly().execute.call(ctx({ resource: 'chat', operation: 'message', chatMessage: 'x', chatAbout: 'incidents', chatIncidents: {}, chatOptions: { history: '{oops' } })), /not valid JSON/);
+});
+
+test('a monitor is created with its schedule and rules grouped as the API wants them', async () => {
+  seen.length = 0;
+  const [[out]] = await new Camly().execute.call(ctx({ resource: 'monitor', operation: 'create', monitorName: 'Exit clear', monitorCamera: 'cam_1', monitorAgent: 'agt_1',
+    monitorSettings: { min_interval_seconds: 30, motion: false, confirm_checks: 3, webhook_endpoint: 'whe_1' } }));
+  assert.equal(out.json.id, 'mon_9');
+  assert.deepEqual(seen[0].body, { name: 'Exit clear', camera: 'cam_1', agent: 'agt_1', schedule: { min_interval_seconds: 30, motion: false }, incident_rules: { confirm_checks: 3 }, webhook_endpoint: 'whe_1' });
+});
+
+test('a monitor update keeps the settings it does not change', async () => {
+  seen.length = 0;
+  await new Camly().execute.call(ctx({ resource: 'monitor', operation: 'update', monitorId: 'mon_1', monitorChanges: { max_interval_seconds: 300, name: 'Exit' } }));
+  assert.equal(seen[0].method, 'GET');
+  assert.deepEqual(seen[1].body, { schedule: { min_interval_seconds: 60, max_interval_seconds: 300, motion: true }, name: 'Exit' });
+  await assert.rejects(new Camly().execute.call(ctx({ resource: 'monitor', operation: 'update', monitorId: 'mon_1', monitorChanges: {} })), /at least one change/);
+});
+
+test('monitors: list by camera, get, pause, resume, delete', async () => {
+  seen.length = 0;
+  const [items] = await new Camly().execute.call(ctx({ resource: 'monitor', operation: 'getAll', monitorFilters: { camera: 'cam_1' } }));
+  assert.deepEqual(items.map((x) => x.json.id), ['mon_1', 'mon_2']);
+  assert.match(seen[0].url, /camera=cam_1/);
+  for (const [operation, method, tail] of [['get', 'GET', ''], ['pause', 'POST', '/pause'], ['resume', 'POST', '/resume'], ['delete', 'DELETE', '']]) {
+    await new Camly().execute.call(ctx({ resource: 'monitor', operation, monitorId: 'mon_1' }));
+    assert.equal(seen.at(-1).method, method); assert.equal(seen.at(-1).url, `/v1/monitors/mon_1${tail}`);
+  }
+});
+
+test('past checks: one by id, many with filters and a limit', async () => {
+  seen.length = 0;
+  const [[one]] = await new Camly().execute.call(ctx({ resource: 'run', operation: 'get', runId: 'run_1' }));
+  assert.equal(one.json.result.flagged, false);
+  const [items] = await new Camly().execute.call(ctx({ resource: 'run', operation: 'getAll', limit: 20, runFilters: { monitor: 'mon_1', from: '2026-11-30T00:00:00+01:00' } }));
+  assert.deepEqual(items.map((x) => x.json.id), ['run_1', 'run_2']);
+  assert.match(seen[1].url, /limit=20/); assert.match(seen[1].url, /monitor=mon_1/); assert.match(seen[1].url, /from=2026-11-30T00%3A00%3A00%2B01%3A00/);
 });

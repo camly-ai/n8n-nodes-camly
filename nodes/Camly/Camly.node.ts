@@ -11,7 +11,8 @@ import type {
 import { NodeApiError, NodeConnectionTypes, NodeOperationError, sleep } from 'n8n-workflow';
 
 // The Camly node: one picture and one question in, a structured answer out; a look-back that
-// searches what a camera saw earlier; plus incidents, cameras and the balance. Same calls as the camly / camly-ai libraries (sdk/python, sdk/js).
+// searches what a camera saw earlier; a chat about a picture or the incidents; monitors, past checks,
+// incidents, cameras and the balance. Same calls as the camly / camly-ai libraries (sdk/python, sdk/js).
 
 async function camly(
 	ctx: IExecuteFunctions,
@@ -39,17 +40,31 @@ async function camly(
 	}
 }
 
-async function pictureBase64(ctx: IExecuteFunctions, i: number): Promise<string> {
-	const source = ctx.getNodeParameter('imageSource', i) as string;
+async function pictureBase64(ctx: IExecuteFunctions, i: number, names = { source: 'imageSource', url: 'imageUrl', binary: 'binaryPropertyName' }): Promise<string> {
+	const source = ctx.getNodeParameter(names.source, i) as string;
 	if (source === 'url') {
-		const url = ctx.getNodeParameter('imageUrl', i) as string;
+		const url = ctx.getNodeParameter(names.url, i) as string;
 		const data = await ctx.helpers.httpRequest({ method: 'GET', url, encoding: 'arraybuffer', json: false });
 		return Buffer.from(data as ArrayBuffer).toString('base64');
 	}
-	const property = ctx.getNodeParameter('binaryPropertyName', i) as string;
+	const property = ctx.getNodeParameter(names.binary, i) as string;
 	ctx.helpers.assertBinaryData(i, property);
 	const buffer = await ctx.helpers.getBinaryDataBuffer(i, property);
 	return buffer.toString('base64');
+}
+
+// A monitor's settings, as the API groups them.
+const SCHEDULE_FIELDS = ['min_interval_seconds', 'max_interval_seconds', 'motion'];
+const RULE_FIELDS = ['confirm_checks', 'clear_checks', 'max_open_minutes'];
+
+function pick(from: IDataObject, names: string[]): IDataObject {
+	const out: IDataObject = {};
+	for (const k of names) if (from[k] !== undefined && from[k] !== '') out[k] = from[k];
+	return out;
+}
+
+function notNull(from: IDataObject | undefined): IDataObject {
+	return Object.fromEntries(Object.entries(from || {}).filter(([, v]) => v !== null));
 }
 
 // A look-back is over when its status is no longer pending or running.
@@ -85,7 +100,7 @@ export class Camly implements INodeType {
 		group: ['transform'],
 		version: 1,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-		description: 'Ask a camera picture a question in plain words, search what a camera saw earlier, and read Camly incidents and cameras',
+		description: 'Ask a camera picture a question in plain words, search what a camera saw earlier, chat about a picture or the incidents, and manage Camly monitors',
 		defaults: { name: 'Camly' },
 		inputs: [NodeConnectionTypes.Main],
 		outputs: [NodeConnectionTypes.Main],
@@ -100,8 +115,11 @@ export class Camly implements INodeType {
 				options: [
 					{ name: 'Account', value: 'account' },
 					{ name: 'Camera', value: 'camera' },
+					{ name: 'Chat', value: 'chat' },
 					{ name: 'Incident', value: 'incident' },
 					{ name: 'Look-Back', value: 'lookback' },
+					{ name: 'Monitor', value: 'monitor' },
+					{ name: 'Past Check', value: 'run' },
 					{ name: 'Picture', value: 'picture' },
 				],
 				default: 'picture',
@@ -485,6 +503,245 @@ export class Camly implements INodeType {
 				],
 			},
 
+			// ------------------------------------------------------------ chat
+			{
+				displayName: 'Operation',
+				name: 'operation',
+				type: 'options',
+				noDataExpression: true,
+				displayOptions: { show: { resource: ['chat'] } },
+				options: [{ name: 'Send Message', value: 'message', action: 'Send a chat message', description: 'Ask about a picture or about your incidents and get an answer in plain words' }],
+				default: 'message',
+			},
+			{
+				displayName: 'Message',
+				name: 'chatMessage',
+				type: 'string',
+				typeOptions: { rows: 2 },
+				displayOptions: { show: { resource: ['chat'] } },
+				default: '',
+				placeholder: 'What happened at the loading bay today?',
+				description: 'What you ask, in plain words (at most 1000 characters)',
+				required: true,
+			},
+			{
+				displayName: 'Talk About',
+				name: 'chatAbout',
+				type: 'options',
+				displayOptions: { show: { resource: ['chat'] } },
+				options: [
+					{ name: 'A Picture', value: 'picture' },
+					{ name: 'A Picture and My Incidents', value: 'both' },
+					{ name: 'My Incidents', value: 'incidents' },
+				],
+				default: 'incidents',
+			},
+			{
+				displayName: 'Picture From',
+				name: 'chatImageSource',
+				type: 'options',
+				displayOptions: { show: { resource: ['chat'], chatAbout: ['picture', 'both'] } },
+				options: [
+					{ name: 'Binary Data of the Input', value: 'binary' },
+					{ name: 'URL', value: 'url' },
+				],
+				default: 'binary',
+			},
+			{
+				displayName: 'Input Binary Field',
+				name: 'chatBinaryProperty',
+				type: 'string',
+				displayOptions: { show: { resource: ['chat'], chatAbout: ['picture', 'both'], chatImageSource: ['binary'] } },
+				default: 'data',
+				required: true,
+				hint: 'The name of the binary field that holds the JPEG or PNG',
+			},
+			{
+				displayName: 'Picture URL',
+				name: 'chatImageUrl',
+				type: 'string',
+				displayOptions: { show: { resource: ['chat'], chatAbout: ['picture', 'both'], chatImageSource: ['url'] } },
+				default: '',
+				placeholder: 'https://example.com/snapshot.jpg',
+				required: true,
+			},
+			{
+				displayName: 'Incidents to Look At',
+				name: 'chatIncidents',
+				type: 'collection',
+				placeholder: 'Add limit',
+				displayOptions: { show: { resource: ['chat'], chatAbout: ['incidents', 'both'] } },
+				default: {},
+				options: [
+					{ displayName: 'Camera ID', name: 'camera', type: 'string', default: '', placeholder: 'cam_...', description: 'Only the incidents of this camera' },
+					{ displayName: 'Last Hours', name: 'hours', type: 'number', typeOptions: { minValue: 1, maxValue: 168 }, default: 24, description: 'How far back to look, up to 168 hours (a week)' },
+					{ displayName: 'Monitor ID', name: 'monitor', type: 'string', default: '', placeholder: 'mon_...', description: 'Only the incidents of this monitor' },
+				],
+			},
+			{
+				displayName: 'Options',
+				name: 'chatOptions',
+				type: 'collection',
+				placeholder: 'Add option',
+				displayOptions: { show: { resource: ['chat'] } },
+				default: {},
+				options: [
+					{ displayName: 'Answer Language', name: 'language', type: 'options', options: [{ name: 'English', value: 'en' }, { name: 'French', value: 'fr' }], default: 'en' },
+					{ displayName: 'Earlier Messages (JSON)', name: 'history', type: 'json', default: '[]', description: 'The conversation so far, oldest first, as a list of {"role": "user" or "assistant", "content": "..."}. Camly stores nothing: send the whole history each time.' },
+					{ displayName: 'Model', name: 'model_tier', type: 'options', options: [{ name: 'Lite', value: 'lite' }, { name: 'Pro', value: 'pro' }], default: 'lite' },
+				],
+			},
+
+			// ------------------------------------------------------------ monitor
+			{
+				displayName: 'Operation',
+				name: 'operation',
+				type: 'options',
+				noDataExpression: true,
+				displayOptions: { show: { resource: ['monitor'] } },
+				options: [
+					{ name: 'Create', value: 'create', action: 'Create a monitor', description: 'Make a saved agent watch a camera and open incidents' },
+					{ name: 'Delete', value: 'delete', action: 'Delete a monitor' },
+					{ name: 'Get', value: 'get', action: 'Get a monitor' },
+					{ name: 'Get Many', value: 'getAll', action: 'Get many monitors' },
+					{ name: 'Pause', value: 'pause', action: 'Pause a monitor' },
+					{ name: 'Resume', value: 'resume', action: 'Resume a monitor' },
+					{ name: 'Update', value: 'update', action: 'Update a monitor' },
+				],
+				default: 'getAll',
+			},
+			{
+				displayName: 'Monitor ID',
+				name: 'monitorId',
+				type: 'string',
+				displayOptions: { show: { resource: ['monitor'], operation: ['get', 'update', 'delete', 'pause', 'resume'] } },
+				default: '',
+				placeholder: 'mon_...',
+				required: true,
+			},
+			{
+				displayName: 'Name',
+				name: 'monitorName',
+				type: 'string',
+				displayOptions: { show: { resource: ['monitor'], operation: ['create'] } },
+				default: '',
+				placeholder: 'Fire exit clear',
+				required: true,
+			},
+			{
+				displayName: 'Camera ID',
+				name: 'monitorCamera',
+				type: 'string',
+				displayOptions: { show: { resource: ['monitor'], operation: ['create'] } },
+				default: '',
+				placeholder: 'cam_...',
+				required: true,
+			},
+			{
+				displayName: 'Agent ID',
+				name: 'monitorAgent',
+				type: 'string',
+				displayOptions: { show: { resource: ['monitor'], operation: ['create'] } },
+				default: '',
+				placeholder: 'agt_...',
+				description: 'A saved agent: the question the monitor asks about each picture',
+				required: true,
+			},
+			{
+				displayName: 'Settings',
+				name: 'monitorSettings',
+				type: 'collection',
+				placeholder: 'Add setting',
+				displayOptions: { show: { resource: ['monitor'], operation: ['create'] } },
+				default: {},
+				options: [
+					{ displayName: 'Agent Version', name: 'agent_version', type: 'number', typeOptions: { minValue: 1 }, default: 1, description: 'The version of the agent the monitor uses. Left out when creating: the latest.' },
+					{ displayName: 'Check When Something Moves', name: 'motion', type: 'boolean', default: true, description: 'Whether movement in front of the camera starts a check before the longest wait is over' },
+					{ displayName: 'Checks to Close an Incident', name: 'clear_checks', type: 'number', typeOptions: { minValue: 1, maxValue: 10 }, default: 2, description: 'How many clear checks in a row close the incident' },
+					{ displayName: 'Checks to Confirm an Incident', name: 'confirm_checks', type: 'number', typeOptions: { minValue: 1, maxValue: 10 }, default: 2, description: 'How many flagged checks in a row open an incident' },
+					{ displayName: 'Longest Wait Between Checks (Seconds)', name: 'max_interval_seconds', type: 'number', typeOptions: { minValue: 10, maxValue: 86400 }, default: 900, description: 'A check is made at least this often, even when nothing moves' },
+					{ displayName: 'Max Minutes an Incident Stays Open', name: 'max_open_minutes', type: 'number', typeOptions: { minValue: 1, maxValue: 43200 }, default: 1440 },
+					{ displayName: 'Shortest Wait Between Checks (Seconds)', name: 'min_interval_seconds', type: 'number', typeOptions: { minValue: 0, maxValue: 86400 }, default: 60, description: 'Never check more often than this' },
+					{ displayName: 'Webhook Endpoint ID', name: 'webhook_endpoint', type: 'string', default: '', placeholder: 'whe_...', description: 'Send the events of this monitor to this endpoint only. Empty: every endpoint of the project.' },
+				],
+			},
+			{
+				displayName: 'Changes',
+				name: 'monitorChanges',
+				type: 'collection',
+				placeholder: 'Add change',
+				displayOptions: { show: { resource: ['monitor'], operation: ['update'] } },
+				default: {},
+				description: 'Only what you add here changes; the rest of the monitor stays as it is',
+				options: [
+					{ displayName: 'Agent Version', name: 'agent_version', type: 'number', typeOptions: { minValue: 1 }, default: 1, description: 'The version of the agent the monitor uses' },
+					{ displayName: 'Check When Something Moves', name: 'motion', type: 'boolean', default: true, description: 'Whether movement in front of the camera starts a check before the longest wait is over' },
+					{ displayName: 'Checks to Close an Incident', name: 'clear_checks', type: 'number', typeOptions: { minValue: 1, maxValue: 10 }, default: 2, description: 'How many clear checks in a row close the incident' },
+					{ displayName: 'Checks to Confirm an Incident', name: 'confirm_checks', type: 'number', typeOptions: { minValue: 1, maxValue: 10 }, default: 2, description: 'How many flagged checks in a row open an incident' },
+					{ displayName: 'Longest Wait Between Checks (Seconds)', name: 'max_interval_seconds', type: 'number', typeOptions: { minValue: 10, maxValue: 86400 }, default: 900, description: 'A check is made at least this often, even when nothing moves' },
+					{ displayName: 'Max Minutes an Incident Stays Open', name: 'max_open_minutes', type: 'number', typeOptions: { minValue: 1, maxValue: 43200 }, default: 1440 },
+					{ displayName: 'Name', name: 'name', type: 'string', default: '' },
+					{ displayName: 'Shortest Wait Between Checks (Seconds)', name: 'min_interval_seconds', type: 'number', typeOptions: { minValue: 0, maxValue: 86400 }, default: 60, description: 'Never check more often than this' },
+					{ displayName: 'Webhook Endpoint ID', name: 'webhook_endpoint', type: 'string', default: '', placeholder: 'whe_...', description: 'Send the events of this monitor to this endpoint only. Empty: every endpoint of the project.' },
+				],
+			},
+			{
+				displayName: 'Filters',
+				name: 'monitorFilters',
+				type: 'collection',
+				placeholder: 'Add filter',
+				displayOptions: { show: { resource: ['monitor'], operation: ['getAll'] } },
+				default: {},
+				options: [{ displayName: 'Camera ID', name: 'camera', type: 'string', default: '', placeholder: 'cam_...', description: 'Only the monitors of this camera' }],
+			},
+
+			// ------------------------------------------------------------ past check
+			{
+				displayName: 'Operation',
+				name: 'operation',
+				type: 'options',
+				noDataExpression: true,
+				displayOptions: { show: { resource: ['run'] } },
+				options: [
+					{ name: 'Get', value: 'get', action: 'Get a past check', description: 'Read one check made earlier, with its answer' },
+					{ name: 'Get Many', value: 'getAll', action: 'Get many past checks', description: 'The checks made earlier, newest first' },
+				],
+				default: 'getAll',
+			},
+			{
+				displayName: 'Check ID',
+				name: 'runId',
+				type: 'string',
+				displayOptions: { show: { resource: ['run'], operation: ['get'] } },
+				default: '',
+				placeholder: 'run_...',
+				required: true,
+			},
+			{
+				displayName: 'Limit',
+				name: 'limit',
+				type: 'number',
+				typeOptions: { minValue: 1, maxValue: 200 },
+				displayOptions: { show: { resource: ['run'], operation: ['getAll'] } },
+				default: 50,
+				description: 'Max number of results to return',
+			},
+			{
+				displayName: 'Filters',
+				name: 'runFilters',
+				type: 'collection',
+				placeholder: 'Add filter',
+				displayOptions: { show: { resource: ['run'], operation: ['getAll'] } },
+				default: {},
+				options: [
+					{ displayName: 'Agent ID', name: 'agent', type: 'string', default: '', placeholder: 'agt_...' },
+					{ displayName: 'Camera ID', name: 'camera', type: 'string', default: '', placeholder: 'cam_...', description: 'Only the checks a monitor made on this camera' },
+					{ displayName: 'From', name: 'from', type: 'string', default: '', placeholder: '2026-11-30T00:00:00+01:00', description: 'Only the checks made at or after this time (with a time zone)' },
+					{ displayName: 'Monitor ID', name: 'monitor', type: 'string', default: '', placeholder: 'mon_...' },
+					{ displayName: 'To', name: 'to', type: 'string', default: '', placeholder: '2026-11-30T23:59:59+01:00', description: 'Only the checks made at or before this time (with a time zone)' },
+				],
+			},
+
 			// ------------------------------------------------------------ account
 			{
 				displayName: 'Operation',
@@ -601,6 +858,82 @@ export class Camly implements INodeType {
 					const qs: IDataObject = {};
 					for (const k of ['bridge', 'tag']) if (filters[k]) qs[k] = filters[k];
 					const list = await camly(this, 'GET', '/v1/cameras', { qs });
+					for (const row of (list.data || []) as IDataObject[]) out.push({ json: row, pairedItem: { item: i } });
+				} else if (resource === 'chat' && operation === 'message') {
+					const about = this.getNodeParameter('chatAbout', i) as string;
+					const opts = this.getNodeParameter('chatOptions', i, {}) as IDataObject;
+					let history: unknown = opts.history ?? [];
+					if (typeof history === 'string') {
+						try {
+							history = history.trim() ? JSON.parse(history) : [];
+						} catch {
+							throw new NodeOperationError(this.getNode(), 'Earlier Messages is not valid JSON', { itemIndex: i });
+						}
+					}
+					if (!Array.isArray(history)) throw new NodeOperationError(this.getNode(), 'Earlier Messages must be a list of {"role", "content"}', { itemIndex: i });
+					const messages = [
+						...(history as IDataObject[]).map((m) => ({ role: String(m.role), content: String(m.content) })),
+						{ role: 'user', content: this.getNodeParameter('chatMessage', i) as string },
+					];
+					const body: IDataObject = { messages, stream: false };
+					if (about !== 'incidents') body.image = await pictureBase64(this, i, { source: 'chatImageSource', url: 'chatImageUrl', binary: 'chatBinaryProperty' });
+					if (about !== 'picture') {
+						const scope = this.getNodeParameter('chatIncidents', i, {}) as IDataObject;
+						const incidents: IDataObject = {};
+						for (const k of ['camera', 'monitor']) if (scope[k]) incidents[k] = scope[k];
+						if (scope.hours) incidents.hours = Number(scope.hours);
+						body.incidents = incidents;
+					}
+					for (const k of ['language', 'model_tier']) if (opts[k]) body[k] = opts[k];
+					out.push({ json: await camly(this, 'POST', '/v1/chat', { body }), pairedItem: { item: i } });
+				} else if (resource === 'monitor' && operation === 'getAll') {
+					const filters = this.getNodeParameter('monitorFilters', i, {}) as IDataObject;
+					const list = await camly(this, 'GET', '/v1/monitors', { qs: filters.camera ? { camera: filters.camera } : {} });
+					for (const row of (list.data || []) as IDataObject[]) out.push({ json: row, pairedItem: { item: i } });
+				} else if (resource === 'monitor' && operation === 'create') {
+					const set = this.getNodeParameter('monitorSettings', i, {}) as IDataObject;
+					const body: IDataObject = {
+						name: this.getNodeParameter('monitorName', i) as string,
+						camera: this.getNodeParameter('monitorCamera', i) as string,
+						agent: this.getNodeParameter('monitorAgent', i) as string,
+					};
+					const schedule = pick(set, SCHEDULE_FIELDS);
+					const rules = pick(set, RULE_FIELDS);
+					if (Object.keys(schedule).length) body.schedule = schedule;
+					if (Object.keys(rules).length) body.incident_rules = rules;
+					if (set.agent_version) body.agent_version = Number(set.agent_version);
+					if (set.webhook_endpoint) body.webhook_endpoint = set.webhook_endpoint;
+					out.push({ json: await camly(this, 'POST', '/v1/monitors', { body }), pairedItem: { item: i } });
+				} else if (resource === 'monitor') {
+					const path = `/v1/monitors/${encodeURIComponent(this.getNodeParameter('monitorId', i) as string)}`;
+					if (operation === 'get') out.push({ json: await camly(this, 'GET', path), pairedItem: { item: i } });
+					else if (operation === 'delete') out.push({ json: await camly(this, 'DELETE', path), pairedItem: { item: i } });
+					else if (operation === 'pause' || operation === 'resume') out.push({ json: await camly(this, 'POST', `${path}/${operation}`), pairedItem: { item: i } });
+					else if (operation === 'update') {
+						const set = this.getNodeParameter('monitorChanges', i, {}) as IDataObject;
+						const body: IDataObject = {};
+						const schedule = pick(set, SCHEDULE_FIELDS);
+						const rules = pick(set, RULE_FIELDS);
+						// The API replaces the schedule or the rules as a whole: start from the current ones.
+						if (Object.keys(schedule).length || Object.keys(rules).length) {
+							const now = await camly(this, 'GET', path);
+							if (Object.keys(schedule).length) body.schedule = { ...notNull(now.schedule as IDataObject), ...schedule };
+							if (Object.keys(rules).length) body.incident_rules = { ...notNull(now.incident_rules as IDataObject), ...rules };
+						}
+						if (set.name) body.name = set.name;
+						if (set.agent_version) body.agent_version = Number(set.agent_version);
+						if (set.webhook_endpoint) body.webhook_endpoint = set.webhook_endpoint;
+						if (!Object.keys(body).length) throw new NodeOperationError(this.getNode(), 'Add at least one change', { itemIndex: i });
+						out.push({ json: await camly(this, 'PATCH', path, { body }), pairedItem: { item: i } });
+					} else throw new NodeOperationError(this.getNode(), `Unknown operation ${resource}/${operation}`, { itemIndex: i });
+				} else if (resource === 'run' && operation === 'get') {
+					const id = this.getNodeParameter('runId', i) as string;
+					out.push({ json: await camly(this, 'GET', `/v1/runs/${encodeURIComponent(id)}`), pairedItem: { item: i } });
+				} else if (resource === 'run' && operation === 'getAll') {
+					const filters = this.getNodeParameter('runFilters', i, {}) as IDataObject;
+					const qs: IDataObject = { limit: this.getNodeParameter('limit', i, 50) as number };
+					for (const k of ['agent', 'camera', 'monitor', 'from', 'to']) if (filters[k]) qs[k] = filters[k];
+					const list = await camly(this, 'GET', '/v1/runs', { qs });
 					for (const row of (list.data || []) as IDataObject[]) out.push({ json: row, pairedItem: { item: i } });
 				} else if (resource === 'account' && operation === 'balance') {
 					out.push({ json: await camly(this, 'GET', '/v1/balance'), pairedItem: { item: i } });

@@ -1,0 +1,384 @@
+{
+  "name": "Watch a camera snapshot with a plain-language question and alert on change using Camly",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "### How it works\nThis workflow is for anyone with an IP camera that serves a snapshot at an address, and a question about what it shows: is the loading bay door open, is the fire exit blocked, is there a queue at the till. Every five minutes it fetches the snapshot, asks Camly the question in plain words and gets a yes or no with a confidence and a description.\n\nIt sends an e-mail only when the answer changes, from no to yes or back, with the snapshot attached. So you get one message when the door opens and one when it closes, not one every five minutes. If the camera cannot be reached, it warns once, and says so again only after the camera has answered in between.\n\n### Setup\n1. Install the verified community node **n8n-nodes-camly** (tested with version 0.1.1): see docs.n8n.io/integrations/community-nodes/installation/.\n2. Create an API key at platform.camly.ai and add it as a **Camly API** credential on **Ask Camly**. A test key is free and answers without looking at the picture.\n3. In **Settings**, set `snapshot_url`, `question`, `camera_name`, `send_to` and `from_email`. If the camera asks for a login, set it under Authentication on **Get the snapshot**.\n4. Add an SMTP credential to both Send Email nodes.\n5. Activate the workflow: the last answer is remembered between runs only when the workflow is active, not in manual test runs.\n\n### Customization\nEach check costs €0.005 with a live key: at five minutes, about €1.44 a day. Change the schedule to check less often, or only during opening hours. Tested on n8n 3.5.8.",
+        "height": 900,
+        "width": 560
+      },
+      "id": "05d2b482-7c49-53d8-9ad3-b6bcf3024f48",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -680,
+        -420
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Fetch the snapshot\nRuns on a schedule. Settings holds the address, the question and who to tell. The snapshot is tried three times.",
+        "height": 340,
+        "width": 700,
+        "color": 7
+      },
+      "id": "5be9b195-2af3-5259-ba35-b4f981834933",
+      "name": "Note: fetch",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Ask the question, keep only changes\nCamly answers yes or no. The answer is compared with the previous run: nothing is sent while it stays the same.",
+        "height": 340,
+        "width": 920,
+        "color": 7
+      },
+      "id": "faeab7a1-50ae-552a-94f8-87b25c17027a",
+      "name": "Note: ask",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        680,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Camera not reachable\nWarns once, then stays quiet until the camera answers again.",
+        "height": 300,
+        "width": 500,
+        "color": 7
+      },
+      "id": "a86508a1-5408-5834-91fa-2d897c281ee2",
+      "name": "Note: down",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        680,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "a98f9290-99d8-54d4-a8fe-f68164c4c719",
+      "name": "Every 5 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0d656127-82f5-5c67-8b91-8bc08fa4f375",
+              "name": "snapshot_url",
+              "value": "https://camera.example.com/snapshot.jpg",
+              "type": "string"
+            },
+            {
+              "id": "1f462d18-b7e4-5969-9d67-a44407d54f84",
+              "name": "question",
+              "value": "Is the loading bay door open?",
+              "type": "string"
+            },
+            {
+              "id": "478f14f2-fe4a-5f70-9510-0689406db4a8",
+              "name": "context",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "3dd0d4f0-ddfa-52ab-ab24-425fa5646e53",
+              "name": "camera_name",
+              "value": "Loading bay",
+              "type": "string"
+            },
+            {
+              "id": "ee1f5fca-e158-5c72-9e87-384bffd8df18",
+              "name": "send_to",
+              "value": "alerts@example.com",
+              "type": "string"
+            },
+            {
+              "id": "a94bbb26-d7a7-5bf9-b37e-8823e5b2791d",
+              "name": "from_email",
+              "value": "camly-alerts@example.com",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8b5f0ac7-bda1-59f7-8d5c-c92a496bf667",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.snapshot_url }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "a2d93190-397c-55e8-b6ad-4e5fb2551e01",
+      "name": "Get the snapshot",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "resource": "picture",
+        "operation": "check",
+        "askWith": "question",
+        "checkType": "event",
+        "question": "={{ $('Settings').first().json.question }}",
+        "imageSource": "binary",
+        "binaryPropertyName": "data",
+        "checkOptions": {
+          "context": "={{ $('Settings').first().json.context }}"
+        }
+      },
+      "id": "d56ab817-2795-5d11-8059-98dd1e12d37d",
+      "name": "Ask Camly",
+      "type": "n8n-nodes-camly.camly",
+      "typeVersion": 1,
+      "position": [
+        720,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Compare this answer with the one of the previous run, and keep the snapshot for the e-mail.\n// The memory lives in the workflow's static data, which n8n saves for active workflows only.\nconst memory = $getWorkflowStaticData('global');\nconst result = $input.first().json.result ?? {};\nconst now = Boolean(result.flagged);\nconst before = memory.lastAnswer;            // undefined on the very first run\nmemory.lastAnswer = now;\nmemory.cameraDown = false;                   // the camera answered\nreturn [{\n  json: {\n    answer: now,\n    previous: before ?? null,\n    changed: before !== undefined && before !== now,\n    confidence: result.confidence ?? null,\n    description: result.description ?? '',\n  },\n  binary: $('Get the snapshot').first().binary,\n}];"
+      },
+      "id": "2714b36d-e363-5967-a136-804ff5d4801e",
+      "name": "Compare with the last answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "371aff6d-c111-5352-8753-e30ee3f9897c",
+              "leftValue": "={{ $json.changed }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "19ef4def-8cbd-580d-91e4-ca8609823983",
+      "name": "Answer changed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1160,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $('Settings').first().json.from_email }}",
+        "toEmail": "={{ $('Settings').first().json.send_to }}",
+        "subject": "={{ $('Settings').first().json.camera_name }}: {{ $json.answer ? 'yes' : 'no' }} to \"{{ $('Settings').first().json.question }}\"",
+        "emailFormat": "text",
+        "text": "={{ [\n'Camera: ' + $('Settings').first().json.camera_name,\n'Question: ' + $('Settings').first().json.question,\n'Answer now: ' + ($json.answer ? 'yes' : 'no') + ' (before: ' + ($json.previous ? 'yes' : 'no') + ')',\n'Confidence: ' + ($json.confidence == null ? 'not given' : Math.round($json.confidence * 100) + ' %'),\n'What Camly saw: ' + ($json.description || 'no description'),\n'',\n'The snapshot is attached.',\n].join('\\n') }}",
+        "options": {
+          "appendAttribution": false,
+          "attachments": "={{ Object.keys($binary ?? {}).join(',') }}"
+        }
+      },
+      "id": "e2514bd5-ba20-55d0-880b-698fbef8c573",
+      "name": "Send the change alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1380,
+        0
+      ],
+      "webhookId": "2b239d36-1065-5631-8820-962db194289b"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Warn once when the camera stops answering, not at every run.\nconst memory = $getWorkflowStaticData('global');\nif (memory.cameraDown) return [];\nmemory.cameraDown = true;\nreturn [{ json: { error: $input.first().json.error?.message ?? 'no answer' } }];"
+      },
+      "id": "147a2f6b-5c15-5c88-a85f-ef4912acf11b",
+      "name": "Only the first failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $('Settings').first().json.from_email }}",
+        "toEmail": "={{ $('Settings').first().json.send_to }}",
+        "subject": "={{ $('Settings').first().json.camera_name }}: camera not reachable",
+        "emailFormat": "text",
+        "text": "={{ [\n'The snapshot of ' + $('Settings').first().json.camera_name + ' could not be fetched after three tries.',\n'Address: ' + $('Settings').first().json.snapshot_url,\n'Error: ' + $json.error,\n'',\n'No further warning is sent until the camera has answered again.',\n].join('\\n') }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "0e286ccf-bade-59ea-9f3f-f8a263ce190b",
+      "name": "Send the camera warning",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        940,
+        380
+      ],
+      "webhookId": "6cbf647a-412f-56b8-8d00-ed267373ade2"
+    }
+  ],
+  "connections": {
+    "Every 5 minutes": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Get the snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get the snapshot": {
+      "main": [
+        [
+          {
+            "node": "Ask Camly",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Only the first failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Camly": {
+      "main": [
+        [
+          {
+            "node": "Compare with the last answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare with the last answer": {
+      "main": [
+        [
+          {
+            "node": "Answer changed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer changed?": {
+      "main": [
+        [
+          {
+            "node": "Send the change alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only the first failure": {
+      "main": [
+        [
+          {
+            "node": "Send the camera warning",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false
+}
